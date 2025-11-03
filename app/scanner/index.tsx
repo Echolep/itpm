@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   StatusBar as RNStatusBar,
   StyleSheet,
-  SafeAreaView,
   View,
   Text,
   TouchableOpacity,
@@ -14,8 +13,11 @@ import {
   Platform,
   Animated,
   Modal,
+  Alert,
+  ScrollView,
 } from "react-native";
-import { CameraView } from "expo-camera";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { CameraView, useCameraPermissions } from "expo-camera";
 import { Stack, useRouter } from "expo-router";
 import { Overlay } from "./Overlay";
 import FIREBASE_APP from "../firebaseConfig";
@@ -26,9 +28,17 @@ import React from "react";
 import { FontAwesome5 } from "@expo/vector-icons";
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from "react-native-vector-icons/Ionicons";
+import { auth } from '../firebaseConfig';
+import ConfirmDialog from '../components/ConfirmDialog';
+import useConfirmDialog from '../hooks/useConfirmDialog';
 
-const { width } = Dimensions.get('window');
+const { width, height } = Dimensions.get('window');
 const STATUSBAR_HEIGHT = RNStatusBar.currentHeight || 0;
+
+// Responsive dimensions
+const HEADER_HEIGHT = height * 0.15;
+const CAMERA_HEIGHT = height * 0.5;
+const MANUAL_ENTRY_HEIGHT = height * 0.25;
 
 const COLORS = {
   primary: '#2196F3',
@@ -48,6 +58,7 @@ const COLORS = {
 };
 
 export default function QRScanner() {
+  const [permission, requestPermission] = useCameraPermissions();
   const [userPoints, setUserPoints] = useState(0);
   const [manualCode, setManualCode] = useState("");
   const [loading, setLoading] = useState(false);
@@ -63,21 +74,42 @@ export default function QRScanner() {
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
 
+  const {
+    isVisible: showConfirmModal,
+    action: confirmAction,
+    handleConfirm,
+    handleCancel,
+    showDialog,
+  } = useConfirmDialog();
+
   useEffect(() => {
-    const loadPointsFromStorage = async () => {
+    const loadPointsAndCheckPermission = async () => {
       try {
         const storedPoints = await AsyncStorage.getItem("userPoints");
         if (storedPoints !== null) {
           setUserPoints(JSON.parse(storedPoints));
         }
+
+        if (!permission) return;
+
+        if (!permission.granted) {
+          const { status } = await requestPermission();
+          if (status !== 'granted') {
+            Alert.alert(
+              'Camera Permission Required',
+              'This app needs camera access to scan QR codes. Please allow camera access in your device settings.',
+              [{ text: 'OK', onPress: () => router.back() }]
+            );
+          }
+        }
       } catch (error) {
         showAnimatedError("Error retrieving points from storage.");
       }
     };
-    loadPointsFromStorage();
-  }, []);
+    loadPointsAndCheckPermission();
+  }, [permission]);
 
-  const showAnimatedError = (message) => {
+  const showAnimatedError = (message: string) => {
     setErrorMessage(message);
     setShowErrorAlert(true);
     errorAnim.setValue(0);
@@ -99,7 +131,7 @@ export default function QRScanner() {
     });
   };
 
-  const showSuccess = (message) => {
+  const showSuccess = (message: string) => {
     setSuccessMessage(message);
     setShowSuccessModal(true);
     setTimeout(() => setShowSuccessModal(false), 1200);
@@ -114,7 +146,7 @@ export default function QRScanner() {
   };
 
   const handleBackButton = () => {
-    router.back();
+    showDialog('logout');
     return true;
   };
 
@@ -126,9 +158,25 @@ export default function QRScanner() {
     return () => {
       backHandler.remove();
     };
-  }, []);
+  }, [showDialog]);
 
-  const verifyAndUpdatePoints = async (qrData) => {
+  const handleLogout = async () => {
+    try {
+      await auth.signOut();
+      await AsyncStorage.removeItem('userPoints');
+      router.replace('/');
+    } catch (error) {
+      console.error('Error signing out:', error);
+      Alert.alert('Error', 'Failed to sign out. Please try again.');
+    }
+  };
+
+  const handleConfirmLogout = () => {
+    handleConfirm();
+    handleLogout();
+  };
+
+  const verifyAndUpdatePoints = async (qrData: string) => {
     setLoading(true);
     try {
       const userId = await AsyncStorage.getItem("userId");
@@ -187,8 +235,34 @@ export default function QRScanner() {
     }
   };
 
+  if (!permission) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.permissionContainer}>
+          <Text style={styles.permissionText}>Requesting camera permission...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!permission.granted) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.permissionContainer}>
+          <Text style={styles.permissionText}>No access to camera</Text>
+          <TouchableOpacity
+            style={styles.permissionButton}
+            onPress={requestPermission}
+          >
+            <Text style={styles.permissionButtonText}>Request Permission</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
-    <SafeAreaView style={styles.container} edges={['right', 'left', 'bottom']}>
+    <SafeAreaView style={[styles.container, { backgroundColor: COLORS.background }]} edges={['right', 'left', 'bottom']}>
       {showErrorAlert && (
         <Animated.View
           style={[
@@ -227,6 +301,13 @@ export default function QRScanner() {
         </View>
       </Modal>
 
+      <ConfirmDialog
+        visible={showConfirmModal}
+        action={confirmAction}
+        onConfirm={handleConfirmLogout}
+        onCancel={handleCancel}
+      />
+
       <Stack.Screen
         options={{
           headerShown: false,
@@ -238,17 +319,12 @@ export default function QRScanner() {
         translucent={true}
       />
       <View style={styles.content}>
-        <View style={styles.headerContainer}>
+        <View style={[styles.headerContainer, { height: HEADER_HEIGHT }]}>
           <LinearGradient
             colors={[COLORS.gradient.start, COLORS.gradient.end]}
             style={styles.headerGradient}
           >
             <View style={styles.headerContent}>
-              <View style={styles.headerPattern}>
-                <View style={[styles.patternCircle, { left: -width / 4 }]} />
-                <View style={[styles.patternCircle, { right: -width / 4 }]} />
-              </View>
-              
               <View style={styles.welcomeContainer}>
                 <TouchableOpacity style={styles.backButton} onPress={handleBackButton}>
                   <FontAwesome5 name="arrow-left" size={20} color={COLORS.text.light} />
@@ -268,68 +344,79 @@ export default function QRScanner() {
           </LinearGradient>
         </View>
 
-        <View style={styles.cameraContainer}>
-          <View style={styles.cameraWrapper}>
-            <CameraView
-              style={styles.camera}
-              onBarcodeScanned={({ data }) => {
-                if (data && !qrLock.current) {
-                  qrLock.current = true;
-                  verifyAndUpdatePoints(data);
-                }
-              }}
-            />
-            <View style={styles.overlayContainer}>
-              <Overlay />
+        <ScrollView 
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          bounces={true}
+        >
+          <View style={[styles.cameraContainer, { height: CAMERA_HEIGHT }]}>
+            <View style={styles.cameraWrapper}>
+              <CameraView
+                style={styles.camera}
+                onBarcodeScanned={({ data }) => {
+                  if (data && !qrLock.current) {
+                    qrLock.current = true;
+                    verifyAndUpdatePoints(data);
+                  }
+                }}
+                barcodeScannerSettings={{
+                  barcodeTypes: ['qr'],
+                }}
+              >
+                <View style={styles.overlayContainer}>
+                  <Overlay />
+                </View>
+              </CameraView>
             </View>
           </View>
-        </View>
 
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <FontAwesome5 name="keyboard" size={24} color={COLORS.primary} />
-            <Text style={styles.sectionTitle}>Manual Entry</Text>
+          <View style={[styles.section, { minHeight: MANUAL_ENTRY_HEIGHT }]}>
+            <View style={styles.sectionHeader}>
+              <FontAwesome5 name="keyboard" size={24} color={COLORS.primary} />
+              <Text style={styles.sectionTitle}>Manual Entry</Text>
+            </View>
+            <View style={styles.inputContainer}>
+              <TextInput
+                style={styles.input}
+                placeholder="Enter Manual Code"
+                value={manualCode}
+                onChangeText={setManualCode}
+                placeholderTextColor={COLORS.text.secondary}
+                keyboardType="default"
+              />
+              <Pressable 
+                style={[
+                  styles.submitButton,
+                  loading && styles.submitButtonDisabled
+                ]} 
+                onPress={handleManualCodeSubmit}
+                disabled={loading}
+              >
+                <Text style={styles.submitButtonText}>
+                  {loading ? "Processing..." : "Submit Code"}
+                </Text>
+              </Pressable>
+            </View>
           </View>
-          <View style={styles.inputContainer}>
-            <TextInput
-              style={styles.input}
-              placeholder="Enter Manual Code"
-              value={manualCode}
-              onChangeText={setManualCode}
-              placeholderTextColor={COLORS.text.secondary}
-              keyboardType="default"
-            />
-            <Pressable 
-              style={[
-                styles.submitButton,
-                loading && styles.submitButtonDisabled
-              ]} 
-              onPress={handleManualCodeSubmit}
-              disabled={loading}
-            >
-              <Text style={styles.submitButtonText}>
-                {loading ? "Processing..." : "Submit Code"}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
+        </ScrollView>
 
-        <View style={styles.navbar}>
+        <View style={[styles.navbar, { backgroundColor: COLORS.surface }]}>
           <Pressable style={styles.navButton} onPress={() => router.replace("/Home")}>
             <FontAwesome5 name="home" size={24} color={COLORS.text.secondary} />
-            <Text style={styles.navButtonTextInactive}>Home</Text>
+            <Text style={[styles.navButtonTextInactive, { color: COLORS.text.secondary }]}>Home</Text>
           </Pressable>
-          <Pressable style={styles.navButton} onPress={() => router.replace("/scanner")}>
+          <Pressable style={styles.navButton} onPress={() => {}}>
             <FontAwesome5 name="qrcode" size={24} color={COLORS.primary} />
             <Text style={styles.navButtonTextActive}>Scan QR</Text>
           </Pressable>
           <Pressable style={styles.navButton} onPress={() => router.replace("/redeem")}>
             <FontAwesome5 name="gift" size={24} color={COLORS.text.secondary} />
-            <Text style={styles.navButtonTextInactive}>Redeem</Text>
+            <Text style={[styles.navButtonTextInactive, { color: COLORS.text.secondary }]}>Redeem</Text>
           </Pressable>
           <Pressable style={styles.navButton} onPress={() => router.replace("/profile")}>
             <FontAwesome5 name="user" size={24} color={COLORS.text.secondary} />
-            <Text style={styles.navButtonTextInactive}>Profile</Text>
+            <Text style={[styles.navButtonTextInactive, { color: COLORS.text.secondary }]}>Profile</Text>
           </Pressable>
         </View>
       </View>
@@ -346,6 +433,29 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
   },
+  permissionContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  permissionText: {
+    fontSize: 18,
+    color: COLORS.text.primary,
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  permissionButton: {
+    backgroundColor: COLORS.primary,
+    padding: 15,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  permissionButtonText: {
+    color: COLORS.text.light,
+    fontSize: 16,
+    fontWeight: '600',
+  },
   headerContainer: {
     marginHorizontal: 0,
     marginBottom: 16,
@@ -360,22 +470,6 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingTop: 20,
     paddingBottom: 30,
-  },
-  headerPattern: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    opacity: 0.1,
-  },
-  patternCircle: {
-    width: width,
-    height: width,
-    borderRadius: width / 2,
-    backgroundColor: COLORS.text.light,
-    position: 'absolute',
-    top: -width / 2,
   },
   welcomeContainer: {
     alignItems: 'center',
@@ -435,20 +529,30 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
-  cameraContainer: {
+  scrollView: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingBottom: 100,
+  },
+  cameraContainer: {
     marginHorizontal: 20,
     marginVertical: 10,
     borderRadius: 20,
     overflow: 'hidden',
     backgroundColor: 'black',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   cameraWrapper: {
-    flex: 1,
+    width: '100%',
+    height: '100%',
     position: 'relative',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   camera: {
-    flex: 1,
     width: '100%',
     height: '100%',
   },
@@ -458,13 +562,15 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   section: {
     backgroundColor: COLORS.surface,
     borderRadius: 20,
     padding: 20,
     margin: 20,
-    marginBottom: 100,
+    marginBottom: 20,
     elevation: 2,
     shadowColor: COLORS.text.primary,
     shadowOffset: { width: 0, height: 2 },

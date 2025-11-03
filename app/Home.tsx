@@ -9,8 +9,9 @@ import {
   Pressable,
   Dimensions,
   StatusBar,
-  StatusBar as RNStatusBar,
-  Platform,
+  BackHandler,
+  Alert,
+  Modal,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { getFirestore, doc, onSnapshot } from "firebase/firestore";
@@ -19,18 +20,15 @@ import FIREBASE_APP from "./firebaseConfig";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { FontAwesome5 } from "@expo/vector-icons";
 import { LinearGradient } from 'expo-linear-gradient';
-
-import { useTheme } from '../context/ThemeContext';
+import { SafeAreaView as SafeAreaViewContext } from 'react-native-safe-area-context';
+import ConfirmDialog from './components/ConfirmDialog';
+import useConfirmDialog from './hooks/useConfirmDialog';
 
 const { width } = Dimensions.get('window');
-const STATUSBAR_HEIGHT = RNStatusBar.currentHeight || 0;
 
 const COLORS = {
   primary: '#2196F3',
   secondary: '#4CAF50',
-  accent: '#FF4081',
-  warning: '#FFC107',
-  error: '#FF5252',
   background: '#F5F7FA',
   surface: '#FFFFFF',
   text: {
@@ -43,39 +41,33 @@ const COLORS = {
     end: '#1976D2',
     accent: '#64B5F6',
   },
-  overlay: 'rgba(0, 0, 0, 0.05)',
-  darkBackground: '#121212',
-  darkSurface: '#1E1E1E',
-  darkText: {
-    primary: '#E0E0E0',
-    secondary: '#B0B0B0',
-  },
+};
+
+type Tip = {
+  icon: string;
+  title: string;
+  text: string;
+};
+
+type Instruction = {
+  icon: string;
+  title: string;
+  text: string;
 };
 
 export default function Home() {
-  const { isDarkMode } = useTheme();
-
-  const currentColors = {
-    background: isDarkMode ? COLORS.darkBackground : COLORS.background,
-    surface: isDarkMode ? COLORS.darkSurface : COLORS.surface,
-    textPrimary: isDarkMode ? COLORS.darkText.primary : COLORS.text.primary,
-    textSecondary: isDarkMode ? COLORS.darkText.secondary : COLORS.text.secondary,
-    navbarBackground: isDarkMode ? COLORS.darkSurface : COLORS.surface,
-    navbarInactive: isDarkMode ? COLORS.darkText.secondary : COLORS.text.secondary,
-    sectionBackground: isDarkMode ? COLORS.darkSurface : COLORS.surface,
-    actionButtonBackground: isDarkMode ? COLORS.darkSurface : COLORS.surface,
-    actionButtonText: isDarkMode ? COLORS.darkText.primary : COLORS.text.primary,
-    tipCardBackground: isDarkMode ? COLORS.darkSurface : COLORS.background,
-    eventCardBackground: isDarkMode ? COLORS.darkSurface : COLORS.background,
-    shadowColor: isDarkMode ? '#FFF' : '#000',
-    shadowOpacity: isDarkMode ? 0.15 : 0.1,
-  };
-
   const [points, setPoints] = useState(0);
   const [loading, setLoading] = useState(true);
   const router = useRouter();
   const db = getFirestore(FIREBASE_APP);
   const auth = getAuth();
+  const {
+    isVisible: showConfirmModal,
+    action: confirmAction,
+    handleConfirm,
+    handleCancel,
+    showDialog,
+  } = useConfirmDialog();
 
   useEffect(() => {
     const user = auth.currentUser;
@@ -90,10 +82,33 @@ export default function Home() {
       }
       setLoading(false);
     });
-    return () => {
-      unsubscribeUser();
-    };
-  }, [auth]); 
+    return () => unsubscribeUser();
+  }, [auth]);
+
+  useEffect(() => {
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+      showDialog('logout');
+      return true;
+    });
+
+    return () => backHandler.remove();
+  }, [showDialog]);
+
+  const handleLogout = async () => {
+    try {
+      await auth.signOut();
+      await AsyncStorage.removeItem('userPoints');
+      router.replace('/');
+    } catch (error) {
+      console.error('Error signing out:', error);
+      Alert.alert('Error', 'Failed to sign out. Please try again.');
+    }
+  };
+
+  const handleConfirmLogout = () => {
+    handleConfirm();
+    handleLogout();
+  };
 
   const tips = [
     {
@@ -108,7 +123,7 @@ export default function Home() {
     },
     {
       icon: "trash-alt",
-      title: "No Glass, No Cans, No Trash ",
+      title: "No Glass, No Cans, No Trash",
       text: "Do not include other materials like glass, cans, or trash — only plastic bottles are allowed. The system will reject anything else."
     },
     {
@@ -123,7 +138,7 @@ export default function Home() {
     }
   ];
 
-  const usageInstructions = [ 
+  const usageInstructions = [
     {
       icon: "qrcode",
       title: "Scan QR Code",
@@ -141,19 +156,19 @@ export default function Home() {
     }
   ];
 
-  const renderTip = (tip, index) => (
-    <View key={index} style={[styles.tipCard, { backgroundColor: currentColors.tipCardBackground }]}>
+  const renderTip = (tip: Tip, index: number) => (
+    <View key={index} style={[styles.tipCard, { backgroundColor: COLORS.background }]}>
       <View style={styles.tipIconContainer}>
         <FontAwesome5 name={tip.icon} size={20} color={COLORS.primary} />
       </View>
       <View style={styles.tipContent}>
-        <Text style={[styles.tipTitle, { color: currentColors.textPrimary }]}>{tip.title}</Text>
-        <Text style={[styles.tipText, { color: currentColors.textSecondary }]}>{tip.text}</Text>
+        <Text style={[styles.tipTitle, { color: COLORS.text.primary }]}>{tip.title}</Text>
+        <Text style={[styles.tipText, { color: COLORS.text.secondary }]}>{tip.text}</Text>
       </View>
     </View>
   );
 
-  const renderInstruction = (instruction, index) => (
+  const renderInstruction = (instruction: Instruction, index: number) => (
     <View key={index} style={styles.instructionCard}>
       <View style={styles.instructionIconContainer}>
         <FontAwesome5 name={instruction.icon} size={20} color={COLORS.text.light} />
@@ -166,7 +181,7 @@ export default function Home() {
   );
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: currentColors.background }]} edges={['right', 'left', 'bottom']}>
+    <SafeAreaViewContext style={[styles.container, { backgroundColor: COLORS.background }]} edges={['right', 'left', 'bottom']}>
       <StatusBar
         backgroundColor={COLORS.gradient.start}
         barStyle="light-content"
@@ -174,17 +189,12 @@ export default function Home() {
       />
       <View style={styles.mainContent}>
         <ScrollView contentContainerStyle={styles.content}>
-      
           <View style={styles.headerContainer}>
             <LinearGradient
               colors={[COLORS.gradient.start, COLORS.gradient.end]}
               style={styles.headerGradient}
             >
-              <View style={styles.headerContent}>
-                <View style={styles.headerPattern}>
-                  <View style={[styles.patternCircle, { left: -width / 4 }]} />
-                  <View style={[styles.patternCircle, { right: -width / 4 }]} />
-                </View>
+              <View style={[styles.headerContent, { paddingTop: StatusBar.currentHeight || 20 }]}>
                 <View style={styles.welcomeContainer}>
                   <Text style={styles.welcomePrefix}>Welcome to</Text>
                   <Text style={styles.welcomeText}>SmartBot RVM</Text>
@@ -204,105 +214,62 @@ export default function Home() {
 
           <View style={styles.quickActionsContainer}>
             <Pressable
-              style={[
-                styles.actionButton,
-                {
-                  backgroundColor: currentColors.actionButtonBackground,
-                  shadowColor: currentColors.shadowColor,
-                  shadowOpacity: currentColors.shadowOpacity
-                }
-              ]}
+              style={[styles.actionButton, { backgroundColor: COLORS.surface }]}
               onPress={() => router.replace("/scanner")}
             >
               <FontAwesome5 name="qrcode" size={24} color={COLORS.primary} />
-              <Text style={[styles.actionButtonText, { color: currentColors.actionButtonText }]}>Scan QR</Text>
+              <Text style={[styles.actionButtonText, { color: COLORS.text.primary }]}>Scan QR</Text>
             </Pressable>
             <Pressable
-              style={[
-                styles.actionButton,
-                {
-                  backgroundColor: currentColors.actionButtonBackground,
-                  shadowColor: currentColors.shadowColor,
-                  shadowOpacity: currentColors.shadowOpacity
-                }
-              ]}
+              style={[styles.actionButton, { backgroundColor: COLORS.surface }]}
               onPress={() => router.replace("/redeem")}
             >
               <FontAwesome5 name="gift" size={24} color={COLORS.primary} />
-              <Text style={[styles.actionButtonText, { color: currentColors.actionButtonText }]}>Redeem</Text>
+              <Text style={[styles.actionButtonText, { color: COLORS.text.primary }]}>Redeem</Text>
             </Pressable>
             <Pressable
-              style={[
-                styles.actionButton,
-                {
-                  backgroundColor: currentColors.actionButtonBackground,
-                  shadowColor: currentColors.shadowColor,
-                  shadowOpacity: currentColors.shadowOpacity
-                }
-              ]}
+              style={[styles.actionButton, { backgroundColor: COLORS.surface }]}
               onPress={() => router.replace("/profile")}
             >
               <FontAwesome5 name="user" size={24} color={COLORS.primary} />
-              <Text style={[styles.actionButtonText, { color: currentColors.actionButtonText }]}>Profile</Text>
+              <Text style={[styles.actionButtonText, { color: COLORS.text.primary }]}>Profile</Text>
             </Pressable>
           </View>
 
-          <View style={[
-            styles.section,
-            {
-              backgroundColor: currentColors.sectionBackground,
-              shadowColor: currentColors.shadowColor,
-              shadowOpacity: currentColors.shadowOpacity
-            }
-          ]}>
+          <View style={[styles.section, { backgroundColor: COLORS.surface }]}>
             <View style={styles.sectionHeader}>
               <FontAwesome5 name="lightbulb" size={24} color={COLORS.primary} />
-              <Text style={[styles.sectionTitle, { color: currentColors.textPrimary }]}> Recycling Tips</Text>
+              <Text style={[styles.sectionTitle, { color: COLORS.text.primary }]}>Recycling Tips</Text>
             </View>
             {loading ? (
               <ActivityIndicator size="large" color={COLORS.primary} />
             ) : (
-        
               tips.map((tip, index) => renderTip(tip, index))
             )}
           </View>
 
-          <View style={[
-            styles.section,
-            {
-              backgroundColor: currentColors.sectionBackground,
-              shadowColor: currentColors.shadowColor,
-              shadowOpacity: currentColors.shadowOpacity
-            }
-          ]}>
+          <View style={[styles.section, { backgroundColor: COLORS.surface }]}>
             <View style={styles.sectionHeader}>
               <FontAwesome5 name="book" size={24} color={COLORS.primary} />
-              <Text style={[styles.sectionTitle, { color: currentColors.textPrimary }]}>How to Use</Text>
+              <Text style={[styles.sectionTitle, { color: COLORS.text.primary }]}>How to Use</Text>
             </View>
             {usageInstructions.map((instruction, index) =>
               renderInstruction(instruction, index)
             )}
           </View>
 
-          <View style={[
-            styles.section,
-            {
-              backgroundColor: currentColors.sectionBackground,
-              shadowColor: currentColors.shadowColor,
-              shadowOpacity: currentColors.shadowOpacity
-            }
-          ]}>
+          <View style={[styles.section, { backgroundColor: COLORS.surface }]}>
             <View style={styles.sectionHeader}>
               <FontAwesome5 name="calendar-alt" size={24} color={COLORS.primary} />
-              <Text style={[styles.sectionTitle, { color: currentColors.textPrimary }]}>Upcoming Events</Text>
+              <Text style={[styles.sectionTitle, { color: COLORS.text.primary }]}>Upcoming Events</Text>
             </View>
-            <View style={[styles.eventCard, { backgroundColor: currentColors.eventCardBackground }]}>
+            <View style={[styles.eventCard, { backgroundColor: COLORS.background }]}>
               <View style={styles.eventHeader}>
                 <FontAwesome5 name="calendar-check" size={20} color={COLORS.primary} />
-                <Text style={[styles.eventTitle, { color: currentColors.textPrimary }]}>Community Recycling Day</Text>
+                <Text style={[styles.eventTitle, { color: COLORS.text.primary }]}>Community Recycling Day</Text>
               </View>
               <Text style={styles.eventDate}>This Weekend</Text>
-              <Text style={[styles.eventDescription, { color: currentColors.textSecondary }]}>
+              <Text style={[styles.eventDescription, { color: COLORS.text.secondary }]}>
                 Join us for a special community recycling event! Bring your recyclables
                 and learn more about sustainable practices.
               </Text>
@@ -310,45 +277,44 @@ export default function Home() {
           </View>
         </ScrollView>
 
-        <View style={[
-          styles.navbar,
-          {
-            backgroundColor: currentColors.navbarBackground,
-            shadowColor: currentColors.shadowColor,
-            shadowOpacity: currentColors.shadowOpacity
-          }
-        ]}>
-          <Pressable style={styles.navButton} onPress={() => router.replace("/")}>
+        <View style={[styles.navbar, { backgroundColor: COLORS.surface }]}>
+          <Pressable style={styles.navButton} onPress={() => router.replace("/Home")}>
             <FontAwesome5 name="home" size={24} color={COLORS.primary} />
             <Text style={styles.navButtonTextActive}>Home</Text>
           </Pressable>
           <Pressable style={styles.navButton} onPress={() => router.replace("/scanner")}>
-            <FontAwesome5 name="qrcode" size={24} color={currentColors.navbarInactive} />
-            <Text style={[styles.navButtonTextInactive, { color: currentColors.navbarInactive }]}>Scan QR</Text>
+            <FontAwesome5 name="qrcode" size={24} color={COLORS.text.secondary} />
+            <Text style={[styles.navButtonTextInactive, { color: COLORS.text.secondary }]}>Scan QR</Text>
           </Pressable>
           <Pressable style={styles.navButton} onPress={() => router.replace("/redeem")}>
-            <FontAwesome5 name="gift" size={24} color={currentColors.navbarInactive} />
-            <Text style={[styles.navButtonTextInactive, { color: currentColors.navbarInactive }]}>Redeem</Text>
+            <FontAwesome5 name="gift" size={24} color={COLORS.text.secondary} />
+            <Text style={[styles.navButtonTextInactive, { color: COLORS.text.secondary }]}>Redeem</Text>
           </Pressable>
           <Pressable style={styles.navButton} onPress={() => router.replace("/profile")}>
-            <FontAwesome5 name="user" size={24} color={currentColors.navbarInactive} />
-            <Text style={[styles.navButtonTextInactive, { color: currentColors.navbarInactive }]}>Profile</Text>
+            <FontAwesome5 name="user" size={24} color={COLORS.text.secondary} />
+            <Text style={[styles.navButtonTextInactive, { color: COLORS.text.secondary }]}>Profile</Text>
           </Pressable>
         </View>
       </View>
-    </SafeAreaView>
+
+      <ConfirmDialog
+        visible={showConfirmModal}
+        action={confirmAction}
+        onConfirm={handleConfirmLogout}
+        onCancel={handleCancel}
+      />
+    </SafeAreaViewContext>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? STATUSBAR_HEIGHT : 0,
   },
   mainContent: {
     flex: 1,
   },
-  content: { 
+  content: {
     flexGrow: 1,
     paddingBottom: 80,
   },
@@ -364,29 +330,11 @@ const styles = StyleSheet.create({
   },
   headerContent: {
     padding: 20,
-    paddingTop: 20,
     paddingBottom: 30,
-  },
-  headerPattern: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    opacity: 0.1,
-  },
-  patternCircle: {
-    width: width,
-    height: width,
-    borderRadius: width / 2,
-    backgroundColor: COLORS.text.light,
-    position: 'absolute',
-    top: -width / 2,
   },
   welcomeContainer: {
     alignItems: 'center',
     marginBottom: 20,
-    zIndex: 1,
   },
   welcomePrefix: {
     fontSize: 16,
@@ -426,7 +374,6 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     padding: 15,
     marginTop: 10,
-    zIndex: 1,
   },
   statItem: {
     alignItems: 'center',

@@ -11,13 +11,17 @@ import {
   ScrollView,
   ActivityIndicator,
 } from "react-native";
-import { useNavigation } from "expo-router";
+import { useRouter } from "expo-router";
 import Ionicons from "react-native-vector-icons/Ionicons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged } from "firebase/auth";
-import { getDatabase, ref, remove, set } from "firebase/database";
-import { doc, getDoc, getFirestore } from "firebase/firestore";
+import { signInWithEmailAndPassword, onAuthStateChanged } from "firebase/auth";
+import { ref, remove, set } from "firebase/database";
+import { doc, getDoc } from "firebase/firestore";
 import React from "react";
+import { auth } from "./firebaseConfig"; // Adjust path as needed
+import { db } from "./firebaseConfig"; // Firestore
+import { realtimeDB } from "./firebaseConfig"; // Realtime Database
+import 'expo-router/entry';
 
 const faqData = [
   {
@@ -148,10 +152,7 @@ export default function Login() {
   const [showErrorAlert, setShowErrorAlert] = useState(false);
   const errorAnim = useRef(new Animated.Value(0)).current;
 
-  const navigation = useNavigation();
-  const db = getDatabase();
-  const db2 = getFirestore();
-  const auth = getAuth();
+  const router = useRouter();
 
   const showAnimatedError = (message) => {
     setLoginError(message);
@@ -178,9 +179,9 @@ export default function Login() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
-        set(ref(db, "/logged_in_uid"), user.uid);
+        set(ref(realtimeDB, "/logged_in_uid"), user.uid);
       } else {
-        remove(ref(db, "/logged_in_uid"));
+        remove(ref(realtimeDB, "/logged_in_uid"));
       }
     });
 
@@ -191,13 +192,13 @@ export default function Login() {
         duration: 300,
         useNativeDriver: true,
       }).start();
-    }, 1200);
+    }, 3000);
 
     return () => {
       clearTimeout(timeout);
       unsubscribe();
     };
-  }, [auth, db, fadeAnim]);
+  }, [auth, fadeAnim]);
 
   const handleLogin = async () => {
     if (!email || !password) {
@@ -210,7 +211,7 @@ export default function Login() {
       const user = userCredential.user;
       await AsyncStorage.setItem("userId", user.uid);
 
-      const userDoc = await getDoc(doc(db2, "users", user.uid));
+      const userDoc = await getDoc(doc(db, "users", user.uid));
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const accountType = userData.accountType;
@@ -225,9 +226,9 @@ export default function Login() {
           setEmail("");
           setPassword("");
           if (accountType === "admin") {
-            navigation.navigate("admin/index");
+            router.push("/admin");
           } else {
-            navigation.navigate("Home");
+            router.push("/Home");
           }
         }, 1200);
       } else {
@@ -292,7 +293,6 @@ export default function Login() {
           </View>
         </View>
       </Modal>
-
       <FAQModal showFAQ={showFAQ} setShowFAQ={setShowFAQ} />
 
       <View style={styles.content}>
@@ -358,7 +358,7 @@ export default function Login() {
 
         <TouchableOpacity
           style={styles.signupButton}
-          onPress={() => navigation.navigate("Signup")}
+          onPress={() => router.push("/Signup")}
           accessibilityLabel="Sign Up"
           disabled={isTransitioning}
         >

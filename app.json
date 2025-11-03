@@ -6,20 +6,23 @@
     "newArchEnabled": true,
     "orientation": "portrait",
     "icon": "./assets/splash.png",
-    "scheme": "myapp",
+    "scheme": "smartbotrvm",
     "userInterfaceStyle": "automatic",
     "splash": {
-      "image": "./assets/images/splash.png",
+      "image": "./assets/splash.png",
       "resizeMode": "contain",
       "backgroundColor": "#ffffff"
     },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.wa2goose.ExpoQR2"
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "foregroundImage": "./assets/logo.png",
         "backgroundColor": "#ffffff"
       },
       "permissions": [
@@ -42,8 +45,7 @@
           "microphonePermission": "Allow $(PRODUCT_NAME) to access your microphone",
           "recordAudioAndroid": true
         }
-      ],
-      "expo-font"
+      ]
     ],
     "experiments": {
       "typedRoutes": true
@@ -56,8 +58,6 @@
         "projectId": "a36461f7-2493-47d3-8c5b-fcfe30ca4e55"
       }
     },
-    "assetBundlePatterns": [
-      "**/*"
-    ]
+    "owner": "smartbotrvm"
   }
 }

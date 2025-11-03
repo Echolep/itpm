@@ -62,10 +62,10 @@ export default function SignUp() {
   const navigation = useNavigation();
   const db = getFirestore();
 
-  const requiredDomain = "@g.batstate-u.edu.ph";
+  const requiredDomain = "University Email";
   const passwordValid = passwordRequirements.every((r) => r.test(password));
   const passwordsMatch = password === passwordConf && password.length > 0;
-  const emailValid = email.endsWith(requiredDomain);
+  const emailValid = email.endsWith('@g.batstate-u.edu.ph');
 
   const showAnimatedError = (message) => {
     setSignupError(message);
@@ -95,7 +95,7 @@ export default function SignUp() {
       return;
     }
     if (!emailValid) {
-      showAnimatedError(`Email must end with ${requiredDomain}`);
+      showAnimatedError(`Email must be a ${requiredDomain}`);
       return;
     }
     if (!passwordValid) {
@@ -198,7 +198,7 @@ export default function SignUp() {
           </View>
           {email && !emailValid && (
             <Text style={styles.validationText}>
-              Email must end with {requiredDomain}
+              Email must be a {requiredDomain}
             </Text>
           )}
 

@@ -4,12 +4,12 @@ import {
   Text,
   FlatList,
   StyleSheet,
+  Modal,
+  TouchableOpacity,
   Alert,
   SafeAreaView,
   Dimensions,
   Pressable,
-  StatusBar as RNStatusBar,
-  Platform,
   StatusBar,
 } from "react-native";
 import { getFirestore } from "firebase/firestore";
@@ -21,12 +21,10 @@ import { FontAwesome5 } from "@expo/vector-icons";
 import { LinearGradient } from 'expo-linear-gradient';
 
 const { width } = Dimensions.get('window');
-const STATUSBAR_HEIGHT = RNStatusBar.currentHeight || 0;
 
 const COLORS = {
   primary: '#2196F3',
   secondary: '#4CAF50',
-  accent: '#FF4081',
   background: '#F5F7FA',
   surface: '#FFFFFF',
   text: {
@@ -48,10 +46,13 @@ const FILTER_OPTIONS = {
 };
 
 export default function RedeemHistoryScreen() {
+  const [modalVisible, setModalVisible] = useState(false);
+  const [selectedItem, setSelectedItem] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [filteredHistory, setFilteredHistory] = useState<any[]>([]);
   const [totalPoints, setTotalPoints] = useState(0);
   const [selectedFilter, setSelectedFilter] = useState(FILTER_OPTIONS.ALL);
+  
   const db = getFirestore(FIREBASE_APP);
   const auth = getAuth();
   const user = auth.currentUser;
@@ -144,7 +145,13 @@ export default function RedeemHistoryScreen() {
   );
 
   const renderHistoryItem = ({ item }: { item: any }) => (
-    <View style={styles.historyCard}>
+    <Pressable
+      onPress={() => {
+        setSelectedItem(item);
+        setModalVisible(true);
+      }}    
+      style={styles.historyCard}
+    >
       <View style={styles.cardHeader}>
         <FontAwesome5 name="gift" size={20} color={COLORS.primary} />
         <Text style={styles.itemName}>{item.itemName}</Text>
@@ -161,12 +168,22 @@ export default function RedeemHistoryScreen() {
             day: 'numeric',
           })}
         </Text>
+        <Text
+          style={[
+            styles.statusText,
+            {
+              color: item?.status === 'claimed' ? 'green' : 'orange',
+            },
+          ]}
+        >
+          {item?.status === 'claimed' ? 'Claimed' : 'Unclaimed'}
+        </Text>
       </View>
-    </View>
+    </Pressable>
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['right', 'left', 'bottom']}>
+    <SafeAreaView style={styles.container}>
       <Stack.Screen
         options={{
           headerShown: false,
@@ -184,16 +201,11 @@ export default function RedeemHistoryScreen() {
             style={styles.headerGradient}
           >
             <View style={styles.headerContent}>
-              <View style={styles.headerPattern}>
-                <View style={[styles.patternCircle, { left: -width / 4 }]} />
-                <View style={[styles.patternCircle, { right: -width / 4 }]} />
-              </View>
-              
               <View style={styles.welcomeContainer}>
                 <Pressable style={styles.backButton} onPress={() => router.back()}>
                   <FontAwesome5 name="arrow-left" size={20} color={COLORS.text.light} />
                 </Pressable>
-                   <Text style={[styles.welcomeText, { fontSize: 22 }]}>Redemption History</Text>
+                <Text style={styles.welcomeText}>Redemption History</Text>
                 <View style={styles.headerDivider} />
                 <Text style={styles.welcomeSubtext}>Track your rewards</Text>
               </View>
@@ -246,6 +258,46 @@ export default function RedeemHistoryScreen() {
             <Text style={styles.navButtonTextInactive}>Profile</Text>
           </Pressable>
         </View>
+
+        <Modal
+          visible={modalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setModalVisible(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContent}>
+              <Text style={styles.modalTitle}>Redemption Details</Text>
+              {selectedItem && (
+                <>
+                  <Text style={styles.modalText}>
+                    Item: {selectedItem.itemName}
+                  </Text>
+                  <Text style={styles.modalText}>
+                    Points: {selectedItem.points}
+                  </Text>
+                  <Text style={styles.modalText}>
+                    Date: {new Date(selectedItem.date).toLocaleDateString()}
+                  </Text>
+                  <Text style={styles.modalText}>
+                    Status: {selectedItem.status === 'claimed' ? 'Claimed' : 'Unclaimed'}
+                  </Text>
+                  {selectedItem.status !== 'claimed' && (
+                    <Text style={styles.modalCode}>
+                      Code: {selectedItem.code}
+                    </Text>
+                  )}
+                </>
+              )}
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={() => setModalVisible(false)}
+              >
+                <Text style={styles.closeButtonText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
       </View>
     </SafeAreaView>
   );
@@ -255,15 +307,16 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
-    paddingTop: Platform.OS === 'android' ? STATUSBAR_HEIGHT : 0,
   },
   mainContent: {
     flex: 1,
+    paddingBottom: 65,
   },
   headerContainer: {
     marginHorizontal: 0,
     marginBottom: 16,
     overflow: 'hidden',
+    paddingTop: StatusBar.currentHeight,
   },
   headerGradient: {
     borderBottomLeftRadius: 30,
@@ -271,30 +324,15 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   headerContent: {
-    padding: 20,
-    paddingTop: 20,
-    paddingBottom: 30,
-  },
-  headerPattern: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    opacity: 0.1,
-  },
-  patternCircle: {
-    width: width,
-    height: width,
-    borderRadius: width / 2,
-    backgroundColor: COLORS.text.light,
-    position: 'absolute',
-    top: -width / 2,
+    padding: 10,
+    paddingTop: 10,
+    paddingBottom: 20,
   },
   welcomeContainer: {
     alignItems: 'center',
     marginBottom: 20,
     position: 'relative',
+    marginTop: 0,
   },
   backButton: {
     position: 'absolute',
@@ -304,7 +342,7 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   welcomeText: {
-    fontSize: 32,
+    fontSize: 22,
     fontWeight: 'bold',
     color: COLORS.text.light,
     textAlign: 'center',
@@ -328,10 +366,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
     borderRadius: 15,
     padding: 15,
     marginTop: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
   },
   statItem: {
     alignItems: 'center',
@@ -353,31 +391,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingVertical: 10,
+    marginBottom: 16,
+  },
+  filterButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 20,
     backgroundColor: COLORS.surface,
-    marginBottom: 10,
     elevation: 2,
     shadowColor: COLORS.text.primary,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
   },
-  filterButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    backgroundColor: COLORS.background,
-    elevation: 1,
-    shadowColor: COLORS.text.primary,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-  },
   filterButtonActive: {
     backgroundColor: COLORS.primary,
   },
   filterButtonText: {
-    fontSize: 12,
+    fontSize: 14,
     color: COLORS.text.secondary,
     fontWeight: '500',
   },
@@ -386,7 +417,7 @@ const styles = StyleSheet.create({
   },
   listContainer: {
     padding: 20,
-    paddingBottom: 100,
+    paddingBottom: 85,
   },
   historyCard: {
     backgroundColor: COLORS.surface,
@@ -402,7 +433,7 @@ const styles = StyleSheet.create({
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   itemName: {
     fontSize: 18,
@@ -411,44 +442,94 @@ const styles = StyleSheet.create({
     marginLeft: 10,
   },
   cardContent: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    marginLeft: 30,
   },
   pointsContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    marginBottom: 8,
   },
   pointsText: {
     fontSize: 16,
-    color: COLORS.primary,
+    color: COLORS.text.primary,
     marginLeft: 8,
     fontWeight: '500',
   },
   dateText: {
     fontSize: 14,
     color: COLORS.text.secondary,
+    marginBottom: 8,
+  },
+  statusText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalContent: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    padding: 24,
+    width: '80%',
+    maxWidth: 400,
+    elevation: 5,
+    shadowColor: COLORS.text.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: COLORS.text.primary,
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  modalText: {
+    fontSize: 16,
+    color: COLORS.text.primary,
+    marginBottom: 12,
+  },
+  modalCode: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: COLORS.primary,
+    marginTop: 8,
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  closeButton: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 25,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    marginTop: 16,
+  },
+  closeButtonText: {
+    color: COLORS.text.light,
+    fontSize: 16,
+    fontWeight: '600',
   },
   emptyContainer: {
-    alignItems: 'center',
+    flex: 1,
     justifyContent: 'center',
-    padding: 40,
-    backgroundColor: COLORS.surface,
-    borderRadius: 15,
-    margin: 20,
+    alignItems: 'center',
   },
   emptyText: {
     fontSize: 16,
     color: COLORS.text.secondary,
-    marginTop: 10,
-    textAlign: 'center',
+    marginTop: 16,
   },
   navbar: {
     flexDirection: 'row',
     justifyContent: 'space-around',
     alignItems: 'center',
     height: 65,
-    backgroundColor: COLORS.surface,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingVertical: 8,
@@ -456,11 +537,13 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
+    backgroundColor: COLORS.surface,
     elevation: 8,
     shadowColor: COLORS.text.primary,
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.1,
     shadowRadius: 8,
+    zIndex: 9999,
   },
   navButton: {
     flex: 1,
@@ -475,7 +558,6 @@ const styles = StyleSheet.create({
   },
   navButtonTextInactive: {
     fontSize: 12,
-    color: COLORS.text.secondary,
     marginTop: 4,
   },
 });

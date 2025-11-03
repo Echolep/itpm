@@ -1,84 +1,118 @@
 // context/ThemeContext.js
-import React, { createContext, useState, useEffect, useContext } from 'react';
-import { Appearance } from 'react-native'; // To get system preference
+import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useColorScheme } from 'react-native';
 
-// Define the shape of the context data
-const ThemeContext = createContext({
-  isDarkMode: false,
-  toggleTheme: () => {}, // Placeholder function
-  themePreference: 'system', // 'light', 'dark', 'system'
-  setThemePreference: (pref) => {}, // Placeholder function
-});
+type ThemePreference = 'light' | 'dark' | 'system';
 
-// Custom hook to use the ThemeContext easily
-export const useTheme = () => useContext(ThemeContext);
+interface ThemeContextType {
+  isDarkMode: boolean;
+  themePreference: ThemePreference;
+  setThemePreference: (preference: ThemePreference) => void;
+  colors: typeof COLORS;
+}
 
-// The provider component that will wrap your app
-export const ThemeProvider = ({ children }) => {
-  const [themePreference, setThemePreferenceState] = useState('system'); // 'light', 'dark', 'system'
+const COLORS = {
+  primary: '#2196F3',
+  secondary: '#4CAF50',
+  accent: '#FF4081',
+  warning: '#FFC107',
+  error: '#FF5252',
+  background: '#F5F7FA',
+  surface: '#FFFFFF',
+  text: {
+    primary: '#1A1A1A',
+    secondary: '#757575',
+    light: '#FFFFFF',
+  },
+  gradient: {
+    start: '#2196F3',
+    end: '#1976D2',
+    accent: '#64B5F6',
+    darkStart: '#1E3A8A',
+    darkEnd: '#1E40AF',
+  },
+  overlay: 'rgba(0, 0, 0, 0.05)',
+  darkBackground: '#121212',
+  darkSurface: '#1E1E1E',
+  darkText: {
+    primary: '#E0E0E0',
+    secondary: '#B0B0B0',
+  },
+};
+
+const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
+
+export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const systemColorScheme = useColorScheme();
+  const [themePreference, setThemePreference] = useState<ThemePreference>('system');
   const [isDarkMode, setIsDarkMode] = useState(false);
 
-  // Load saved preference and set initial theme
   useEffect(() => {
-    const loadSettings = async () => {
+    loadThemePreference();
+  }, []);
+
+  useEffect(() => {
+    updateTheme();
+  }, [themePreference, systemColorScheme]);
+
+  const loadThemePreference = async () => {
+    try {
       const savedPreference = await AsyncStorage.getItem('themePreference');
-      const preference = savedPreference || 'system';
-      setThemePreferenceState(preference);
-      updateTheme(preference); // Set initial theme based on loaded preference
-    };
-    loadSettings();
-
-    // Listener for system theme changes
-    const subscription = Appearance.addChangeListener(({ colorScheme }) => {
-      // Only update if preference is 'system'
-      if (themePreference === 'system') {
-        setIsDarkMode(colorScheme === 'dark');
+      if (savedPreference) {
+        setThemePreference(savedPreference as ThemePreference);
       }
-    });
-
-    return () => subscription.remove(); // Clean up listener
-  }, [themePreference]); // Rerun effect if preference changes
-
-  // Function to update theme based on preference
-  const updateTheme = (preference) => {
-    const systemColorScheme = Appearance.getColorScheme(); // 'light' or 'dark'
-    if (preference === 'light') {
-      setIsDarkMode(false);
-    } else if (preference === 'dark') {
-      setIsDarkMode(true);
-    } else { // 'system'
-      setIsDarkMode(systemColorScheme === 'dark');
+    } catch (error) {
+      console.error('Error loading theme preference:', error);
     }
   };
 
-
-  // Function to change and save the preference
-  const setThemePreference = async (preference) => {
-    setThemePreferenceState(preference);
-    await AsyncStorage.setItem('themePreference', preference);
-    updateTheme(preference); // Update theme immediately
+  const updateTheme = () => {
+    if (themePreference === 'system') {
+      setIsDarkMode(systemColorScheme === 'dark');
+    } else {
+      setIsDarkMode(themePreference === 'dark');
+    }
   };
 
-  // Toggle function (might be less used if using preference setting)
-  // Kept for potential direct toggle needs, but usually setThemePreference is better
-  const toggleTheme = async () => {
-    const newMode = !isDarkMode;
-    const newPreference = newMode ? 'dark' : 'light'; // Explicitly set preference
-    await setThemePreference(newPreference);
+  const handleSetThemePreference = async (preference: ThemePreference) => {
+    try {
+      await AsyncStorage.setItem('themePreference', preference);
+      setThemePreference(preference);
+    } catch (error) {
+      console.error('Error saving theme preference:', error);
+    }
   };
 
-
-  const value = {
-    isDarkMode,
-    toggleTheme, // Keep toggle if needed, but prefer setThemePreference
-    themePreference,
-    setThemePreference,
+  const colors = {
+    ...COLORS,
+    background: isDarkMode ? COLORS.darkBackground : COLORS.background,
+    surface: isDarkMode ? COLORS.darkSurface : COLORS.surface,
+    text: {
+      ...COLORS.text,
+      primary: isDarkMode ? COLORS.darkText.primary : COLORS.text.primary,
+      secondary: isDarkMode ? COLORS.darkText.secondary : COLORS.text.secondary,
+    },
   };
 
   return (
-    <ThemeContext.Provider value={value}>
+    <ThemeContext.Provider
+      value={{
+        isDarkMode,
+        themePreference,
+        setThemePreference: handleSetThemePreference,
+        colors,
+      }}
+    >
       {children}
     </ThemeContext.Provider>
   );
+};
+
+export const useTheme = () => {
+  const context = useContext(ThemeContext);
+  if (context === undefined) {
+    throw new Error('useTheme must be used within a ThemeProvider');
+  }
+  return context;
 };

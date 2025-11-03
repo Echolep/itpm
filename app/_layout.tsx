@@ -1,7 +1,11 @@
 import { Stack } from "expo-router";
-import React from "react";
-import { SafeAreaView, StyleSheet, StatusBar, Platform } from "react-native";
+import React, { useEffect } from "react";
+import { View, StyleSheet, StatusBar } from "react-native";
+import * as SplashScreen from "expo-splash-screen";
 import { ThemeProvider, useTheme } from "../context/ThemeContext";
+
+// Prevent auto-hiding
+SplashScreen.preventAutoHideAsync();
 
 function ThemedLayoutWrapper({ children }: { children: React.ReactNode }) {
   const { isDarkMode } = useTheme();
@@ -10,37 +14,42 @@ function ThemedLayoutWrapper({ children }: { children: React.ReactNode }) {
   const currentStatusBarStyle = isDarkMode ? 'light-content' : 'dark-content';
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: currentBackgroundColor }]}>
+    <View style={[styles.container, { backgroundColor: currentBackgroundColor }]}>
       <StatusBar
         barStyle={currentStatusBarStyle}
         backgroundColor={currentBackgroundColor}
       />
       {children}
-    </SafeAreaView>
+    </View>
   );
 }
 
 export default function Layout() {
+  useEffect(() => {
+    const hideSplash = async () => {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await SplashScreen.hideAsync();
+    };
+    hideSplash();
+  }, []);
+
   return (
     <ThemeProvider>
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          animation: 'none',
-        }}
-      >
-        <Stack.Screen
-          name="index"
-          options={{
-            contentStyle: { backgroundColor: '#F5F7FA' },
+      <ThemedLayoutWrapper>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            animation: "none",
+            contentStyle: { backgroundColor: "transparent" }, // use wrapper's background
           }}
         />
-        <Stack.Screen name="Home" />
-        <Stack.Screen name="scanner/index" />
-        <Stack.Screen name="redeem/index" />
-        <Stack.Screen name="redeem/redeem_history" />
-        <Stack.Screen name="profile" />
-      </Stack>
+      </ThemedLayoutWrapper>
     </ThemeProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+});

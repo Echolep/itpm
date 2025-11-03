@@ -6,32 +6,33 @@ import {
   Pressable,
   StyleSheet,
   Image,
-  SafeAreaView,
   Dimensions,
-  StatusBar as RNStatusBar,
-  Platform,
   StatusBar,
   Animated,
   Modal,
   TouchableOpacity,
+  ActivityIndicator,
+  BackHandler,
+  Alert,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { router, Stack } from "expo-router";
+import { router, Stack, useRouter } from "expo-router";
 import { getFirestore, doc, updateDoc } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 import FIREBASE_APP from "../firebaseConfig";
-import { getDatabase, ref, get, update, push } from "firebase/database";
+import { getDatabase, ref, get, update, push, set } from "firebase/database";
 import { FontAwesome5 } from "@expo/vector-icons";
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from "react-native-vector-icons/Ionicons";
+import { SafeAreaView } from 'react-native-safe-area-context';
+import ConfirmDialog from '../components/ConfirmDialog';
+import useConfirmDialog from '../hooks/useConfirmDialog';
 
 const { width } = Dimensions.get('window');
-const STATUSBAR_HEIGHT = RNStatusBar.currentHeight || 0;
 
 const COLORS = {
   primary: '#2196F3',
   secondary: '#4CAF50',
-  accent: '#FF4081',
   background: '#F5F7FA',
   surface: '#FFFFFF',
   text: {
@@ -45,21 +46,13 @@ const COLORS = {
   },
 };
 
-type RedeemItem = {
-  id: number;
+interface RedeemItem {
+  id: string;
   name: string;
   points: number;
   quantity: number;
-  imageUrl: string;
-};
-
-const imageMap: { [key: string]: any } = {
-  "pencil-holder.png": require("../../assets/pencil-holder.png"),
-  "splash.png": require("../../assets/splash.png"),
-  "pencil-case.png": require("../../assets/pencil-case.png"),
-  "notebook.png": require("../../assets/notebook.png"),
-  "random.png": require("../../assets/random.png"),
-};
+  image: string;
+}
 
 export default function RedeemScreen() {
   const [userPoints, setUserPoints] = useState<number>(0);
@@ -69,6 +62,7 @@ export default function RedeemScreen() {
   const db2 = getDatabase(FIREBASE_APP);
   const auth = getAuth();
   const user = auth.currentUser;
+  const router = useRouter();
 
   const [showErrorAlert, setShowErrorAlert] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -77,8 +71,15 @@ export default function RedeemScreen() {
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
 
-  const [showConfirmModal, setShowConfirmModal] = useState(false);
-  const [selectedItem, setSelectedItem] = useState<RedeemItem | null>(null);
+  const {
+    isVisible: showConfirmModal,
+    action: confirmAction,
+    handleConfirm,
+    handleCancel,
+    showDialog,
+  } = useConfirmDialog();
+
+  const [showLoadingModal, setShowLoadingModal] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -105,8 +106,11 @@ export default function RedeemScreen() {
       if (snapshot.exists()) {
         const itemsList = snapshot.val();
         const formattedItemsList = Object.keys(itemsList).map(key => ({
-          id: parseInt(key),
+          id: key,
           ...itemsList[key],
+          image: itemsList[key].imageUrl.startsWith('data:') 
+            ? itemsList[key].imageUrl 
+            : `data:image/jpeg;base64,${itemsList[key].imageUrl}`
         }));
         setItems(formattedItemsList);
       } else {
@@ -114,6 +118,8 @@ export default function RedeemScreen() {
       }
     } catch (error) {
       console.error("Error fetching items:", error);
+      setErrorMessage("Failed to load items. Please try again.");
+      setShowErrorAlert(true);
     } finally {
       setRefreshing(false);
     }
@@ -150,61 +156,100 @@ export default function RedeemScreen() {
       showAnimatedError("Item is out of stock!");
       return;
     }
-    setSelectedItem(item);
-    setShowConfirmModal(true);
+    showDialog('redeem', {
+      id: item.id,
+      name: item.name,
+      points: item.points
+    });
   };
 
   const confirmRedeem = async () => {
-    if (!selectedItem) return;
-    setShowConfirmModal(false);
+    if (!confirmAction?.item?.id) return;
+    handleCancel();
     try {
-      const updatedPoints = userPoints - selectedItem.points;
-      const updatedQuantity = selectedItem.quantity - 1;
+      setShowLoadingModal(true);
+      const item = items.find(i => i.id === confirmAction.item.id);
+      if (!item) {
+        throw new Error('Item not found');
+      }
+      const updatedPoints = userPoints - item.points;
+      const updatedQuantity = item.quantity - 1;
 
       setUserPoints(updatedPoints);
-      await AsyncStorage.setItem("userPoints", updatedPoints.toString());
+      await AsyncStorage.setItem('userPoints', updatedPoints.toString());
 
-      const redemptionHistoryRef = ref(db2, "redeem_history");
-      await push(redemptionHistoryRef, {
+      const redemptionCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const redemptionHistoryRef = ref(db2, 'redeem_history');
+      const newRedemptionRef = push(redemptionHistoryRef);
+      await set(newRedemptionRef, {
         userId: user?.uid,
-        itemId: selectedItem.id,
-        itemName: selectedItem.name,
-        points: selectedItem.points,
+        itemId: item.id,
+        itemName: item.name,
+        points: item.points,
         quantity: 1,
+        code: redemptionCode,
         date: new Date().toISOString(),
+        status: 'unclaimed'
       });
 
-      if (user) {
-        const userRef = doc(db, "users", user.uid);
-        await updateDoc(userRef, { points: updatedPoints });
-      }
-
-      const itemRef = ref(db2, `redeemable_items/${selectedItem.id}`);
+      const itemRef = ref(db2, `redeemable_items/${item.id}`);
       await update(itemRef, { quantity: updatedQuantity });
 
       setItems(prevItems =>
         prevItems.map(i =>
-          i.id === selectedItem.id ? { ...i, quantity: updatedQuantity } : i
+          i.id === item.id ? { ...i, quantity: updatedQuantity } : i
         )
       );
 
-      setSuccessMessage(`You redeemed ${selectedItem.name}!`);
+      setShowLoadingModal(false);
+      setSuccessMessage(`You redeemed ${item.name}!`);
       setShowSuccessModal(true);
       setTimeout(() => setShowSuccessModal(false), 1200);
     } catch (error) {
-      console.error("Error verifying QR data:", error);
-      showAnimatedError("An error occurred while redeeming the item.");
+      console.error('Error redeeming item:', error);
+      setShowLoadingModal(false);
+      setErrorMessage('Failed to redeem item. Please try again.');
+      setShowErrorAlert(true);
     }
   };
 
-  const cancelRedeem = () => {
-    setShowConfirmModal(false);
-    setSelectedItem(null);
+  const handleBackButton = () => {
+    showDialog('logout');
+    return true;
+  };
+
+  useEffect(() => {
+    const backHandler = BackHandler.addEventListener(
+      "hardwareBackPress",
+      handleBackButton
+    );
+    return () => {
+      backHandler.remove();
+    };
+  }, [showDialog]);
+
+  const handleLogout = async () => {
+    try {
+      await auth.signOut();
+      await AsyncStorage.removeItem('userPoints');
+      router.replace('/');
+    } catch (error) {
+      console.error('Error signing out:', error);
+      Alert.alert('Error', 'Failed to sign out. Please try again.');
+    }
+  };
+
+  const handleConfirmAction = () => {
+    if (confirmAction?.type === 'logout') {
+      handleLogout();
+    } else if (confirmAction?.type === 'redeem') {
+      confirmRedeem();
+    }
+    handleConfirm();
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['right', 'left', 'bottom']}>
-      {/* Error Alert */}
+    <SafeAreaView style={[styles.container, { backgroundColor: COLORS.background }]} edges={['right', 'left', 'bottom']}>
       {showErrorAlert && (
         <Animated.View
           style={[
@@ -228,7 +273,6 @@ export default function RedeemScreen() {
         </Animated.View>
       )}
 
-      {/* Success Modal */}
       <Modal
         visible={showSuccessModal}
         transparent
@@ -236,45 +280,32 @@ export default function RedeemScreen() {
         onRequestClose={() => setShowSuccessModal(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.successModal}>
+          <View style={[styles.successModal, { backgroundColor: COLORS.surface }]}>
             <Ionicons name="checkmark-circle" size={60} color="#0E7AFE" style={{ marginBottom: 12 }} />
-            <Text style={styles.successTitle}>Success</Text>
-            <Text style={styles.successMessage}>{successMessage}</Text>
+            <Text style={[styles.successTitle, { color: COLORS.text.primary }]}>Success</Text>
+            <Text style={[styles.successMessage, { color: COLORS.text.secondary }]}>{successMessage}</Text>
           </View>
         </View>
       </Modal>
 
-      {/* Confirmation Modal */}
-      <Modal
+      <ConfirmDialog
         visible={showConfirmModal}
+        action={confirmAction}
+        onConfirm={handleConfirmAction}
+        onCancel={handleCancel}
+      />
+
+      <Modal
+        visible={showLoadingModal}
         transparent
         animationType="fade"
-        onRequestClose={cancelRedeem}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.confirmModal}>
-            <Ionicons name="help-circle" size={48} color="#0E7AFE" style={{ marginBottom: 16 }} />
-            <Text style={styles.confirmTitle}>Confirm Redemption</Text>
-            <Text style={styles.confirmMessage}>
-              Are you sure you want to redeem{" "}
-              <Text style={{ fontWeight: "bold" }}>{selectedItem?.name}</Text>
-              {" "}for{" "}
-              <Text style={{ fontWeight: "bold" }}>{selectedItem?.points}</Text> points?
+          <View style={[styles.loadingModal, { backgroundColor: COLORS.surface }]}>
+            <ActivityIndicator size="large" color={COLORS.primary} />
+            <Text style={[styles.loadingText, { color: COLORS.text.primary }]}>
+              Processing Redemption...
             </Text>
-            <View style={{ flexDirection: "row", marginTop: 28 }}>
-              <TouchableOpacity
-                style={[styles.confirmButton, { backgroundColor: "#e3e8ee", marginRight: 10 }]}
-                onPress={cancelRedeem}
-              >
-                <Text style={[styles.confirmButtonText, { color: "#0E7AFE" }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.confirmButton, { backgroundColor: "#0E7AFE" }]}
-                onPress={confirmRedeem}
-              >
-                <Text style={[styles.confirmButtonText, { color: "#fff" }]}>Redeem</Text>
-              </TouchableOpacity>
-            </View>
           </View>
         </View>
       </Modal>
@@ -296,11 +327,6 @@ export default function RedeemScreen() {
             style={styles.headerGradient}
           >
             <View style={styles.headerContent}>
-              <View style={styles.headerPattern}>
-                <View style={[styles.patternCircle, { left: -width / 4 }]} />
-                <View style={[styles.patternCircle, { right: -width / 4 }]} />
-              </View>
-              
               <View style={styles.welcomeContainer}>
                 <Pressable style={styles.backButton} onPress={() => router.back()}>
                   <FontAwesome5 name="arrow-left" size={20} color={COLORS.text.light} />
@@ -309,7 +335,7 @@ export default function RedeemScreen() {
                 <View style={styles.headerDivider} />
                 <Text style={styles.welcomeSubtext}>Exchange your points</Text>
               </View>
-              <View style={styles.headerStats}>
+              <View style={[styles.headerStats, { backgroundColor: 'rgba(255, 255, 255, 0.1)' }]}>
                 <View style={styles.statItem}>
                   <FontAwesome5 name="star" size={20} color={COLORS.text.light} />
                   <Text style={styles.statValue}>{userPoints}</Text>
@@ -321,7 +347,7 @@ export default function RedeemScreen() {
         </View>
 
         <Pressable 
-          style={styles.historyButton}
+          style={[styles.historyButton, { backgroundColor: COLORS.primary }]}
           onPress={() => router.push("/redeem/redeem_history")}
         >
           <FontAwesome5 name="history" size={20} color={COLORS.text.light} />
@@ -330,24 +356,24 @@ export default function RedeemScreen() {
 
         <FlatList
           data={items}
-          keyExtractor={item => item.id.toString()}
+          keyExtractor={item => item.id}
           contentContainerStyle={styles.listContainer}
           renderItem={({ item }) => (
-            <View style={styles.itemCard}>
+            <View style={[styles.itemCard, { backgroundColor: COLORS.surface }]}>
               <Image
-                source={imageMap[item.imageUrl] || require("../../assets/random.png")}
+                source={{ uri: item.image }}
                 style={styles.itemImage}
               />
               <View style={styles.itemDetails}>
-                <Text style={styles.itemName}>{item.name}</Text>
+                <Text style={[styles.itemName, { color: COLORS.text.primary }]}>{item.name}</Text>
                 <View style={styles.itemStats}>
                   <View style={styles.statRow}>
                     <FontAwesome5 name="star" size={16} color={COLORS.primary} />
-                    <Text style={styles.pointsRequired}>{item.points} points</Text>
+                    <Text style={[styles.pointsRequired, { color: COLORS.text.primary }]}>{item.points} points</Text>
                   </View>
                   <View style={styles.statRow}>
                     <FontAwesome5 name="box" size={16} color={COLORS.secondary} />
-                    <Text style={styles.quantityText}>{item.quantity} available</Text>
+                    <Text style={[styles.quantityText, { color: COLORS.text.secondary }]}>{item.quantity} available</Text>
                   </View>
                 </View>
                 <Pressable
@@ -370,14 +396,14 @@ export default function RedeemScreen() {
           onRefresh={fetchItems}
         />
 
-        <View style={styles.navbar}>
+        <View style={[styles.navbar, { backgroundColor: COLORS.surface }]}>
           <Pressable style={styles.navButton} onPress={() => router.replace("/Home")}>
             <FontAwesome5 name="home" size={24} color={COLORS.text.secondary} />
-            <Text style={styles.navButtonTextInactive}>Home</Text>
+            <Text style={[styles.navButtonTextInactive, { color: COLORS.text.secondary }]}>Home</Text>
           </Pressable>
           <Pressable style={styles.navButton} onPress={() => router.replace("/scanner")}>
             <FontAwesome5 name="qrcode" size={24} color={COLORS.text.secondary} />
-            <Text style={styles.navButtonTextInactive}>Scan QR</Text>
+            <Text style={[styles.navButtonTextInactive, { color: COLORS.text.secondary }]}>Scan QR</Text>
           </Pressable>
           <Pressable style={styles.navButton} onPress={() => router.replace("/redeem")}>
             <FontAwesome5 name="gift" size={24} color={COLORS.primary} />
@@ -385,7 +411,7 @@ export default function RedeemScreen() {
           </Pressable>
           <Pressable style={styles.navButton} onPress={() => router.replace("/profile")}>
             <FontAwesome5 name="user" size={24} color={COLORS.text.secondary} />
-            <Text style={styles.navButtonTextInactive}>Profile</Text>
+            <Text style={[styles.navButtonTextInactive, { color: COLORS.text.secondary }]}>Profile</Text>
           </Pressable>
         </View>
       </View>
@@ -396,8 +422,6 @@ export default function RedeemScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
-    paddingTop: Platform.OS === 'android' ? STATUSBAR_HEIGHT : 0,
   },
   mainContent: {
     flex: 1,
@@ -417,22 +441,6 @@ const styles = StyleSheet.create({
     paddingTop: 20,
     paddingBottom: 30,
   },
-  headerPattern: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    opacity: 0.1,
-  },
-  patternCircle: {
-    width: width,
-    height: width,
-    borderRadius: width / 2,
-    backgroundColor: COLORS.text.light,
-    position: 'absolute',
-    top: -width / 2,
-  },
   welcomeContainer: {
     alignItems: 'center',
     marginBottom: 20,
@@ -446,7 +454,7 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   welcomeText: {
-    fontSize: 32,
+    fontSize: 22,
     fontWeight: 'bold',
     color: COLORS.text.light,
     textAlign: 'center',
@@ -470,7 +478,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
     borderRadius: 15,
     padding: 15,
     marginTop: 10,
@@ -495,7 +502,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.primary,
     marginHorizontal: 20,
     marginVertical: 10,
     padding: 15,
@@ -518,7 +524,6 @@ const styles = StyleSheet.create({
   },
   itemCard: {
     flexDirection: 'row',
-    backgroundColor: COLORS.surface,
     borderRadius: 15,
     padding: 15,
     marginBottom: 15,
@@ -541,7 +546,6 @@ const styles = StyleSheet.create({
   itemName: {
     fontSize: 18,
     fontWeight: '600',
-    color: COLORS.text.primary,
     marginBottom: 8,
   },
   itemStats: {
@@ -554,13 +558,11 @@ const styles = StyleSheet.create({
   },
   pointsRequired: {
     fontSize: 14,
-    color: COLORS.primary,
     marginLeft: 8,
     fontWeight: '500',
   },
   quantityText: {
     fontSize: 14,
-    color: COLORS.secondary,
     marginLeft: 8,
   },
   redeemButton: {
@@ -583,7 +585,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
     alignItems: 'center',
     height: 65,
-    backgroundColor: COLORS.surface,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingVertical: 8,
@@ -610,7 +611,6 @@ const styles = StyleSheet.create({
   },
   navButtonTextInactive: {
     fontSize: 12,
-    color: COLORS.text.secondary,
     marginTop: 4,
   },
   errorAlert: {
@@ -638,7 +638,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   confirmModal: {
-    backgroundColor: "#fff",
     borderRadius: 18,
     padding: 28,
     alignItems: "center",
@@ -653,14 +652,12 @@ const styles = StyleSheet.create({
   confirmTitle: {
     fontSize: 20,
     fontWeight: "bold",
-    color: "#0E7AFE",
     textAlign: "center",
     marginBottom: 6,
     letterSpacing: 0.2,
   },
   confirmMessage: {
     fontSize: 16,
-    color: "#444",
     textAlign: "center",
     marginBottom: 0,
   },
@@ -683,7 +680,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   successModal: {
-    backgroundColor: "#fff",
     borderRadius: 18,
     padding: 32,
     alignItems: "center",
@@ -697,15 +693,30 @@ const styles = StyleSheet.create({
   successTitle: {
     fontSize: 22,
     fontWeight: "bold",
-    color: "#0E7AFE",
     textAlign: "center",
     marginBottom: 8,
     letterSpacing: 0.2,
   },
   successMessage: {
     fontSize: 16,
-    color: "#444",
     textAlign: "center",
     marginBottom: 0,
+  },
+  loadingModal: {
+    borderRadius: 18,
+    padding: 24,
+    alignItems: "center",
+    shadowColor: "#0E7AFE",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    elevation: 8,
+    minWidth: 240,
+  },
+  loadingText: {
+    fontSize: 16,
+    fontWeight: "600",
+    marginTop: 12,
+    textAlign: "center",
   },
 });

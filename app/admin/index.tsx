@@ -14,12 +14,21 @@ import {
   ScrollView,
   TouchableWithoutFeedback,
   RefreshControl,
+  BackHandler,
+  ActivityIndicator,
 } from "react-native";
-import { getDatabase, ref, get, remove, set } from "firebase/database";
-import { getFirestore, collection, getDocs } from "firebase/firestore";
+import { getDatabase, ref, get, remove, set, query, orderByChild, equalTo, update } from "firebase/database";
+import { getFirestore, collection, getDocs, query as firestoreQuery, where, getDoc, doc } from "firebase/firestore";
+import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import FIREBASE_APP from "../firebaseConfig";
 import Ionicons from "react-native-vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
+import { Button } from "react-native";
+import * as ImagePicker from 'expo-image-picker';
+import { LineChart } from 'react-native-chart-kit';
+import { auth } from "../firebaseConfig";
+import { useRouter } from "expo-router";
+
 
 const { width, height } = Dimensions.get("window");
 
@@ -145,6 +154,67 @@ const ConfirmModal = ({ visible, title, message, onCancel, onConfirm }) => (
   </Modal>
 );
 
+const ConfirmLogoutModal = ({ visible, onCancel, onConfirm }) => (
+  <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+    <View style={styles.modalOverlay}>
+      <View style={styles.confirmModal}>
+        <Ionicons name="log-out" size={48} color="#EF4444" style={{ marginBottom: 16 }} />
+        <Text style={styles.confirmTitle}>Confirm Logout</Text>
+        <Text style={styles.confirmMessage}>Are you sure you want to logout and exit the app?</Text>
+        <View style={{ flexDirection: "row", marginTop: 28 }}>
+          <TouchableOpacity
+            style={[styles.confirmButton, { backgroundColor: "#E5E7EB", marginRight: 10 }]}
+            onPress={onCancel}
+          >
+            <Text style={[styles.confirmButtonText, { color: "#2563EB" }]}>Cancel</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.confirmButton, { backgroundColor: "#EF4444" }]}
+            onPress={onConfirm}
+          >
+            <Text style={[styles.confirmButtonText, { color: "#fff" }]}>Logout</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </View>
+  </Modal>
+);
+
+const UserRedeemedItemsModal = ({ visible, onClose, redeemedItems, userEmail }) => (
+  <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <View style={styles.modalOverlay}>
+      <View style={styles.redeemedItemsModal}>
+        <View style={styles.sectionHeaderRow}>
+          <Ionicons name="time-outline" size={24} color="#2563EB" style={styles.sectionIcon} />
+          <Text style={styles.sectionHeader}>{userEmail}'s Redeemed Items</Text>
+        </View>
+        <ScrollView style={{ maxHeight: height * 0.5 }}>
+          {redeemedItems.length === 0 ? (
+            <Text style={styles.emptyText}>No redeemed items found.</Text>
+          ) : (
+            redeemedItems.map((item, index) => (
+              <View key={index} style={styles.historyCard}>
+                <Text style={styles.historyText}>
+                  {item.itemName} - {item.points} points
+                </Text>
+                <Text style={styles.historyDate}>
+                  {item.date ? new Date(item.date).toLocaleString() : "No date"}
+                </Text>
+              </View>
+            ))
+          )}
+        </ScrollView>
+        <TouchableOpacity
+          style={[styles.confirmButton, { backgroundColor: "#2563EB", marginTop: 20 }]}
+          onPress={onClose}
+        >
+          <Text style={[styles.confirmButtonText, { color: "#fff" }]}>Close</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  </Modal>
+);
+
 const DashboardCard = ({ title, value, icon, colors }) => {
   const scaleAnim = useRef(new Animated.Value(1)).current;
 
@@ -178,6 +248,7 @@ const DashboardCard = ({ title, value, icon, colors }) => {
 export default function AdminPanel() {
   const db = getDatabase(FIREBASE_APP);
   const db2 = getFirestore(FIREBASE_APP);
+  const router = useRouter();
 
   const [errorAlert, setErrorAlert] = useState<{ message: string } | null>(null);
   const [successModal, setSuccessModal] = useState<{ message: string } | null>(null);
@@ -194,10 +265,20 @@ export default function AdminPanel() {
   const [refreshingItems, setRefreshingItems] = useState(false);
   const [refreshingHistory, setRefreshingHistory] = useState(false);
   const [refreshingNotifications, setRefreshingNotifications] = useState(false);
+  const [systemDisabled, setSystemDisabled] = useState<boolean | null>(null);
 
   const [sidebarVisible, setSidebarVisible] = useState(false);
+  const [logoutModalVisible, setLogoutModalVisible] = useState(false);
   const slideAnim = useRef(new Animated.Value(-MENU_WIDTH)).current;
   const [activeMenu, setActiveMenu] = useState("Dashboard");
+  const [chartData, setChartData] = useState<{ labels: string[]; values: number[] }>({
+    labels: [],
+    values: [],
+  });
+
+  
+
+
 
   const fetchDashboardData = async () => {
     setLoading(true);
@@ -210,7 +291,10 @@ export default function AdminPanel() {
       const historyRef = ref(db, "redeem_history");
       const historySnapshot = await get(historyRef);
       const redeemHistory = historySnapshot.exists() ? Object.values(historySnapshot.val()) : [];
-      const totalRedeemedPoints = redeemHistory.reduce((sum, item: any) => sum + item.points, 0);
+      const totalRedeemedPoints = redeemHistory.reduce((sum, item: any) => {
+        const points = Number(item.points);
+        return sum + (isNaN(points) ? 0 : points);
+      }, 0);
       const totalRedeemedItems = redeemHistory.length;
 
       const itemsRef = ref(db, "redeemable_items");
@@ -236,6 +320,30 @@ export default function AdminPanel() {
   useEffect(() => {
     fetchDashboardData();
   }, []);
+
+  useEffect(() => {
+    const backAction = () => {
+      setLogoutModalVisible(true);
+      return true; // Prevent default back action
+    };
+
+    const backHandler = BackHandler.addEventListener("hardwareBackPress", backAction);
+
+    return () => backHandler.remove();
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await auth.signOut();
+      setSuccessModal({ message: "Logged out successfully!" });
+      setTimeout(() => {
+        router.replace('/');
+      }, 1200);
+    } catch (error) {
+      console.error('Error signing out:', error);
+      setErrorAlert({ message: "Failed to sign out. Please try again." });
+    }
+  };
 
   const onRefreshDashboard = async () => {
     setRefreshingDashboard(true);
@@ -264,6 +372,83 @@ export default function AdminPanel() {
     setSidebarVisible(false);
   };
 
+  useEffect(() => {
+    (async () => {
+      try {
+        const snap = await get(ref(db, 'systemDisabled'));
+        setSystemDisabled(snap.exists() ? snap.val() : false);
+      } catch (e) {
+        console.error('Failed to fetch systemDisabled:', e);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  const toggleSystem = async () => {
+    if (systemDisabled === null) return; // still loading or errored
+    const newVal = !systemDisabled;
+    try {
+      await set(ref(db, 'systemDisabled'), newVal);
+      setSystemDisabled(newVal);
+    } catch (e) {
+      console.error('Failed to update systemDisabled:', e);
+    }
+  };
+
+  useEffect(() => {
+    (async () => {
+      const db = getDatabase(FIREBASE_APP);
+      const snap = await get(ref(db, 'notifs'));
+      if (!snap.exists()) {
+        setChartData({ labels: [], values: [] });
+        setLoading(false);
+        return;
+      }
+
+      // 1) Collect each notif's month-year key
+      const counts: Record<string, number> = {};
+      snap.forEach(child => {
+        const { date } = child.val() as { date: number };
+        const d = new Date(date);
+        // e.g. "2025-03"
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        counts[key] = (counts[key] || 0) + 1;
+      });
+
+      // 2) Sort keys chronologically
+      const sortedKeys = Object.keys(counts).sort();
+
+      // 3) Produce arrays for the chart
+      const labels = sortedKeys.map(k => {
+        const [year, month] = k.split('-');
+        // Convert "2025-03" → "Mar '25"
+        const mm = parseInt(month, 10);
+        const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        return `${monthNames[mm - 1]} ${year}`;
+      });
+      const values = sortedKeys.map(k => counts[k]);
+
+      setChartData({ labels, values });
+      setLoading(false);
+    })();
+  }, []);
+
+  // 3) Render
+  if (loading) {
+    return <Text>Loading system state…</Text>;
+  }
+  const screenWidth = Dimensions.get('window').width;
+
+  if (chartData.labels.length === 0) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        <Text>No notifications to chart.</Text>
+      </View>
+    );
+  }
+
+
   const DashboardView = () => (
     <View style={{ flex: 1 }}>
       <View style={styles.dashboardContainer}>
@@ -273,33 +458,61 @@ export default function AdminPanel() {
           <ScrollView
             contentContainerStyle={styles.dashboardGrid}
             refreshControl={
-              <RefreshControl refreshing={refreshingDashboard} onRefresh={onRefreshDashboard} />
+              <RefreshControl
+                refreshing={refreshingDashboard}
+                onRefresh={onRefreshDashboard}
+              />
             }
           >
             <DashboardCard
               title="Total Users"
               value={dashboardData.totalUsers}
               icon="people"
-              colors={["#2563EB", "#3B82F6"]}
+              colors={['#2563EB', '#3B82F6']}
             />
             <DashboardCard
               title="Redeemed Points"
               value={dashboardData.totalRedeemedPoints}
               icon="star"
-              colors={["#10B981", "#34D399"]}
+              colors={['#10B981', '#34D399']}
             />
             <DashboardCard
               title="Available Items"
               value={dashboardData.totalItems}
               icon="gift"
-              colors={["#8B5CF6", "#A78BFA"]}
+              colors={['#8B5CF6', '#A78BFA']}
             />
             <DashboardCard
               title="Redeemed Items"
               value={dashboardData.totalRedeemedItems}
               icon="checkmark-circle"
-              colors={["#F59E0B", "#FBBF24"]}
+              colors={['#F59E0B', '#FBBF24']}
             />
+  
+            {/* ── LINE CHART ── */}
+            <Text style={{ textAlign: 'center', fontWeight: '600', marginBottom: 8 }}>
+                  Total Trash Collected per Month
+      </Text>
+      <LineChart
+        data={{
+          labels: chartData.labels,
+          datasets: [{ data: chartData.values, strokeWidth: 2 }],
+        }}
+        width={screenWidth * 0.95}
+        height={240}
+        yAxisSuffix=""
+        chartConfig={{
+          backgroundGradientFrom: '#ffffff',
+          backgroundGradientTo: '#ffffff',
+          decimalPlaces: 0,
+          color: (opacity = 1) => `rgba(16,185,129,${opacity})`,
+          labelColor: (opacity = 1) => `rgba(0,0,0,${opacity})`,
+          propsForDots: { r: '4', strokeWidth: '2', stroke: '#10B981' },
+        }}
+        bezier
+        style={{ alignSelf: 'center', borderRadius: 16 }}
+        fromZero
+      />
           </ScrollView>
         )}
       </View>
@@ -309,6 +522,9 @@ export default function AdminPanel() {
   const UsersTable = () => {
     const [users, setUsers] = useState([]);
     const [tabLoading, setTabLoading] = useState(true);
+    const [selectedUserEmail, setSelectedUserEmail] = useState(null);
+    const [redeemedItems, setRedeemedItems] = useState([]);
+    const [redeemedItemsModalVisible, setRedeemedItemsModalVisible] = useState(false);
 
     const fetchUsers = async () => {
       setTabLoading(true);
@@ -331,6 +547,41 @@ export default function AdminPanel() {
       }
     };
 
+    const fetchUserRedeemedItems = async (email) => {
+      try {
+        const usersRef = collection(db2, "users");
+        const userQuery = firestoreQuery(usersRef, where("email", "==", email));
+        const userSnapshot = await getDocs(userQuery);
+
+        if (userSnapshot.empty) {
+          setRedeemedItems([]);
+          setErrorAlert({ message: "User not found!" });
+          return;
+        }
+
+        const userDoc = userSnapshot.docs[0];
+        const userId = userDoc.id;
+
+        const historyRef = ref(db, "redeem_history");
+        const userHistoryQuery = query(historyRef, orderByChild("userId"), equalTo(userId));
+        const historySnapshot = await get(userHistoryQuery);
+
+        if (historySnapshot.exists()) {
+          const historyList = historySnapshot.val();
+          const sortedHistory = Object.values(historyList).sort((a: any, b: any) =>
+            new Date(b.date).getTime() - new Date(a.date).getTime()
+          );
+          setRedeemedItems(sortedHistory);
+        } else {
+          setRedeemedItems([]);
+        }
+      } catch (error) {
+        console.error("Error fetching redeemed items:", error);
+        setRedeemedItems([]);
+        setErrorAlert({ message: "Failed to fetch redeemed items!" });
+      }
+    };
+
     useEffect(() => {
       fetchUsers();
     }, []);
@@ -339,6 +590,12 @@ export default function AdminPanel() {
       setRefreshingUsers(true);
       await fetchUsers();
       setRefreshingUsers(false);
+    };
+
+    const handleEmailClick = (email) => {
+      setSelectedUserEmail(email);
+      fetchUserRedeemedItems(email);
+      setRedeemedItemsModalVisible(true);
     };
 
     return (
@@ -364,38 +621,93 @@ export default function AdminPanel() {
               </View>
               {users.map(user => (
                 <View key={user.id} style={styles.tableRow}>
-                  <Text style={styles.tableCell}>{user.email}</Text>
+                  <TouchableOpacity onPress={() => handleEmailClick(user.email)}>
+                    <Text style={[styles.tableCell, { color: "#2563EB", textDecorationLine: "underline" }]}>
+                      {user.email}
+                    </Text>
+                  </TouchableOpacity>
                   <Text style={styles.tableCell}>{user.points}</Text>
                 </View>
               ))}
             </View>
           </View>
         )}
+        <UserRedeemedItemsModal
+          visible={redeemedItemsModalVisible}
+          onClose={() => setRedeemedItemsModalVisible(false)}
+          redeemedItems={redeemedItems}
+          userEmail={selectedUserEmail || ""}
+        />
       </ScrollView>
     );
   };
 
   const RedeemableItems = () => {
-    const [redeemableItems, setRedeemableItems] = useState([]);
+    const [redeemableItems, setRedeemableItems] = useState<RedeemItem[]>([]);
     const [newItem, setNewItem] = useState({
       id: 0,
       name: "",
       points: 0,
       quantity: 0,
       imageUrl: "",
+      image: null,
+      imageBase64: null,
     });
-    const [updatedQuantity, setUpdatedQuantity] = useState({});
+    const [updatedQuantity, setUpdatedQuantity] = useState<Record<number, number>>({});
     const [formErrors, setFormErrors] = useState({});
     const [formTouched, setFormTouched] = useState({});
     const [confirmRemoveId, setConfirmRemoveId] = useState(null);
     const [tabLoading, setTabLoading] = useState(true);
+
+    const pickImage = async () => {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        setErrorAlert({ message: "Permission to access media library is required!" });
+        return;
+      }
+    
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        quality: 0.5, // Reduced quality to keep file size smaller
+        base64: true, // Request base64 data
+      });
+    
+      if (!result.canceled) {
+        setNewItem(prev => ({ 
+          ...prev, 
+          image: result.assets[0].uri,
+          imageBase64: result.assets[0].base64 
+        }));
+      }
+    };
+    
+    const uploadImage = async (uri: string): Promise<string> => {
+      try {
+        const response = await fetch(uri);
+        const blob = await response.blob();
+        
+        const storage = getStorage(FIREBASE_APP);
+        const filename = uri.substring(uri.lastIndexOf('/') + 1);
+        const imageRef = storageRef(storage, `redeemable_items/${filename}`);
+        
+        await uploadBytes(imageRef, blob);
+        const downloadURL = await getDownloadURL(imageRef);
+        
+        return downloadURL;
+      } catch (error) {
+        console.error("Error uploading image:", error);
+        throw new Error("Failed to upload image");
+      }
+    };
 
     const validateForm = (item) => {
       const errors = {};
       if (!item.name.trim()) errors.name = "Name required";
       if (!item.points || item.points <= 0) errors.points = "Points must be > 0";
       if (!item.quantity || item.quantity <= 0) errors.quantity = "Quantity must be > 0";
-      if (!item.imageUrl.trim()) errors.imageUrl = "Image URL required";
+      if (!item.image) errors.image = "Image is required";
+
       return errors;
     };
 
@@ -405,12 +717,11 @@ export default function AdminPanel() {
         const itemsRef = ref(db, "redeemable_items");
         const snapshot = await get(itemsRef);
         if (snapshot.exists()) {
-          setRedeemableItems(
-            Object.keys(snapshot.val()).map(key => ({
-              id: parseInt(key),
-              ...snapshot.val()[key],
-            }))
-          );
+          const items = Object.keys(snapshot.val()).map(key => ({
+            id: parseInt(key),
+            ...snapshot.val()[key],
+          }));
+          setRedeemableItems(items);
         } else {
           setRedeemableItems([]);
         }
@@ -445,22 +756,35 @@ export default function AdminPanel() {
     };
 
     const updateQuantity = async (id) => {
-      const newQuantity = updatedQuantity[id];
-      if (!newQuantity || newQuantity <= 0) {
+      const addedQuantity = updatedQuantity[id];
+      if (!addedQuantity || addedQuantity <= 0) {
         setErrorAlert({ message: "Quantity must be greater than zero." });
         return;
       }
+    
       try {
-        await set(ref(db, `redeemable_items/${id}/quantity`), newQuantity);
+        const quantityRef = ref(db, `redeemable_items/${id}/quantity`);
+        const snapshot = await get(quantityRef);
+        const currentQuantity = snapshot.exists() ? snapshot.val() : 0;
+    
+        const newTotal = currentQuantity + addedQuantity;
+    
+        await set(quantityRef, newTotal);
+    
         setRedeemableItems(prev =>
-          prev.map(item => (item.id === id ? { ...item, quantity: newQuantity } : item))
+          prev.map(item =>
+            item.id === id ? { ...item, quantity: newTotal } : item
+          )
         );
+    
         setUpdatedQuantity(prev => ({ ...prev, [id]: 0 }));
-        setSuccessModal({ message: "Quantity updated!" });
-      } catch {
+        setSuccessModal({ message: "Quantity added!" });
+      } catch (error) {
+        console.error("Failed to update quantity:", error);
         setErrorAlert({ message: "Failed to update quantity." });
       }
     };
+    
 
     const handleInputChange = (field, value) => {
       setNewItem(prev => ({
@@ -478,22 +802,32 @@ export default function AdminPanel() {
         name: true,
         points: true,
         quantity: true,
-        imageUrl: true,
+        image: true,
       });
+      
       if (Object.keys(errors).length > 0) {
         setErrorAlert({ message: "Please fill all fields." });
         return;
       }
+
       try {
         const newId = Date.now();
-        const itemWithId = { ...newItem, id: newId };
+        const itemWithId = { 
+          ...newItem, 
+          id: newId, 
+          imageUrl: `data:image/jpeg;base64,${newItem.imageBase64}`,
+          image: null, // Clear the local image URI
+          imageBase64: null // Clear the base64 data
+        };
+        
         await set(ref(db, `redeemable_items/${newId}`), itemWithId);
         setRedeemableItems(prev => [...prev, itemWithId]);
-        setNewItem({ id: 0, name: "", points: 0, quantity: 0, imageUrl: "" });
+        setNewItem({ id: 0, name: "", points: 0, quantity: 0, imageUrl: "", image: null, imageBase64: null });
         setFormErrors({});
         setFormTouched({});
         setSuccessModal({ message: "Item added!" });
-      } catch {
+      } catch (error) {
+        console.error("Error adding item:", error);
         setErrorAlert({ message: "Failed to add item." });
       }
     };
@@ -516,13 +850,20 @@ export default function AdminPanel() {
             </View>
             {redeemableItems.map(item => (
               <View key={item.id} style={styles.itemCard}>
-                <Image source={{ uri: item.imageUrl }} style={styles.itemImage} />
+                <Image 
+                  source={{ 
+                    uri: item.imageUrl.startsWith('data:') 
+                      ? item.imageUrl 
+                      : `data:image/jpeg;base64,${item.imageUrl}`
+                  }} 
+                  style={styles.itemImage} 
+                />
                 <View style={styles.itemDetails}>
                   <Text style={styles.itemTitle}>{item.name}</Text>
                   <Text style={styles.itemSubtitle}>
                     {item.points} pts • {item.quantity} available
                   </Text>
-                  <View style={styles.actionRow}>
+                  <View style={styles.actionColumn}>
                     <Pressable
                       style={({ pressed }) => [
                         styles.removeButton,
@@ -532,9 +873,10 @@ export default function AdminPanel() {
                     >
                       <Text style={styles.buttonText}>Remove</Text>
                     </Pressable>
+
                     <TextInput
                       style={styles.quantityInput}
-                      placeholder="New Qty"
+                      placeholder="Add Qty"
                       keyboardType="numeric"
                       value={
                         updatedQuantity[item.id]
@@ -548,6 +890,7 @@ export default function AdminPanel() {
                         }))
                       }
                     />
+
                     <Pressable
                       style={({ pressed }) => [
                         styles.updateButton,
@@ -611,19 +954,24 @@ export default function AdminPanel() {
               {formTouched.quantity && formErrors.quantity && (
                 <Text style={styles.errorText}>{formErrors.quantity}</Text>
               )}
-              <TextInput
-                style={[
-                  styles.input,
-                  formTouched.imageUrl && formErrors.imageUrl && styles.inputError,
-                ]}
-                placeholder="Image URL"
-                value={newItem.imageUrl}
-                onChangeText={text => handleInputChange("imageUrl", text)}
-                onBlur={() => setFormTouched(prev => ({ ...prev, imageUrl: true }))}
-              />
-              {formTouched.imageUrl && formErrors.imageUrl && (
-                <Text style={styles.errorText}>{formErrors.imageUrl}</Text>
-              )}
+              <Pressable
+                  style={[styles.uploadButton, formTouched.image && formErrors.image && styles.inputError]}
+                  onPress={pickImage}
+                >
+                  <Text style={styles.buttonText}>
+                    {newItem.image ? "Image Selected" : "Upload Image"}
+                  </Text>
+                </Pressable>
+                {formTouched.image && formErrors.image && (
+                  <Text style={styles.errorText}>{formErrors.image}</Text>
+                )}
+                {newItem.image && (
+                  <Image source={{ uri: newItem.image }} style={styles.previewImage} />
+                )}
+
+                {formTouched.imageUrl && formErrors.imageUrl && (
+                  <Text style={styles.errorText}>{formErrors.imageUrl}</Text>
+                )}
               <Pressable
                 style={({ pressed }) => [styles.addButton, pressed && styles.buttonPressed]}
                 onPress={addRedeemable}
@@ -637,67 +985,261 @@ export default function AdminPanel() {
     );
   };
 
-
   const RedeemHistory = () => {
     const [redeemHistory, setRedeemHistory] = useState([]);
     const [tabLoading, setTabLoading] = useState(true);
+    const [refreshingHistory, setRefreshingHistory] = useState(false);
+    const [activeTab, setActiveTab] = useState<'claimed' | 'unclaimed'>('claimed');
 
+    const [selectedItem, setSelectedItem] = useState(null);
+    const [modalVisible, setModalVisible] = useState(false);
+
+    const firestore = getFirestore();
+    
     const fetchRedeemHistory = async () => {
       setTabLoading(true);
       try {
-        const historyRef = ref(db, "redeem_history");
+        const historyRef = ref(db, 'redeem_history');
         const snapshot = await get(historyRef);
+    
         if (snapshot.exists()) {
-          const sorted = Object.values(snapshot.val()).sort((a, b) =>
-            new Date(b.date).getTime() - new Date(a.date).getTime()
-          );
+          const historyList = [];
+          const userEmails = new Map(); // Cache for user emails
+    
+          // Process all history items first
+          const historyData = snapshot.val();
+          const userIds = new Set(); // Collect unique user IDs
+    
+          // First pass: collect all user IDs
+          for (const [key, value] of Object.entries(historyData)) {
+            const data = value as any;
+            if (data.userId) {
+              userIds.add(data.userId);
+            }
+          }
+    
+          // Batch fetch all user emails at once
+          if (userIds.size > 0) {
+            const userPromises = Array.from(userIds).map(async (userId) => {
+              try {
+                const userDocRef = doc(firestore, 'users', userId as string);
+                const userSnap = await getDoc(userDocRef);
+                if (userSnap.exists()) {
+                  userEmails.set(userId, userSnap.data().email || 'Unknown');
+                }
+              } catch (e) {
+                console.warn(`Failed to fetch email for userId: ${userId}`);
+                userEmails.set(userId, 'Unknown');
+              }
+            });
+    
+            // Wait for all user email fetches to complete
+            await Promise.all(userPromises);
+          }
+    
+          // Second pass: process history items with cached emails
+          for (const [key, value] of Object.entries(historyData)) {
+            const data = value as any;
+            const email = data.userId ? userEmails.get(data.userId) || 'Unknown' : 'Unknown';
+            // Ensure claimedDate is included in the history item
+            historyList.push({ 
+              id: key, 
+              ...data, 
+              email,
+              claimedDate: data.claimedDate || null // Explicitly include claimedDate
+            });
+          }
+    
+          // Sort the history list by claimedDate for claimed items, date for unclaimed
+          const sorted = historyList.sort((a, b) => {
+            const dateA = a.status === 'claimed' ? a.claimedDate : a.date;
+            const dateB = b.status === 'claimed' ? b.claimedDate : b.date;
+            return new Date(dateB).getTime() - new Date(dateA).getTime();
+          });
+    
           setRedeemHistory(sorted);
         } else {
           setRedeemHistory([]);
         }
       } catch (error) {
+        console.error('Error fetching history:', error);
         setRedeemHistory([]);
-        setErrorAlert({ message: "Failed to fetch redeem history!" });
+        setErrorAlert({ message: 'Failed to fetch redeem history!' });
       } finally {
         setTabLoading(false);
       }
     };
-
+    
+    
+  
     useEffect(() => {
       fetchRedeemHistory();
     }, []);
-
+  
     const onRefresh = async () => {
       setRefreshingHistory(true);
       await fetchRedeemHistory();
       setRefreshingHistory(false);
+    };
+  
+    const filteredHistory = redeemHistory.filter((item) => {
+      if (activeTab === 'claimed') {
+        return item?.status === 'claimed';
+      } else {
+        // Treat items as unclaimed if status is 'unclaimed', null, undefined, or ''
+        return (
+          item?.status === 'unclaimed' ||
+          item?.status === null ||
+          item?.status === '' ||
+          item?.status === undefined
+        );
+      }
+    });
+  
+    const handleMarkAsClaimed = async (itemId: string) => {
+      try {
+        const currentDate = new Date().toISOString();
+        const itemRef = ref(db, `redeem_history/${itemId}`);
+        await update(itemRef, { 
+          status: 'claimed',
+          claimedDate: currentDate // Add the claim date
+        });
+        
+        // Update the local state immediately with the new claim date
+        setRedeemHistory(prevHistory => 
+          prevHistory.map(item => 
+            item.id === itemId 
+              ? { ...item, status: 'claimed', claimedDate: currentDate }
+              : item
+          )
+        );
+        
+        setModalVisible(false);
+        setSuccessModal({ message: 'Item marked as claimed!' });
+      } catch (error) {
+        console.error('Error updating status:', error);
+        setErrorAlert({ message: 'Failed to update item status!' });
+      }
     };
 
     return (
       <ScrollView
         style={styles.tabContent}
         contentContainerStyle={{ paddingBottom: 20 }}
-        refreshControl={<RefreshControl refreshing={refreshingHistory} onRefresh={onRefresh} />}
+        refreshControl={
+          <RefreshControl refreshing={refreshingHistory} onRefresh={onRefresh} />
+        }
       >
+        <View style={styles.tabSwitchContainer}>
+          <TouchableOpacity
+            style={[
+              styles.tabButton,
+              activeTab === 'claimed' && styles.activeTabButton,
+            ]}
+            onPress={() => setActiveTab('claimed')}
+          >
+            <Text
+              style={[
+                styles.tabButtonText,
+                activeTab === 'claimed' && styles.activeTabButtonText,
+              ]}
+            >
+              Claimed
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.tabButton,
+              activeTab === 'unclaimed' ? styles.activeTabButton : null,
+            ]}
+            onPress={() => setActiveTab('unclaimed')}
+          >
+            <Text
+              style={[
+                styles.tabButtonText,
+                activeTab === 'unclaimed' && styles.activeTabButtonText,
+              ]}
+            >
+              Unclaimed
+            </Text>
+          </TouchableOpacity>
+        </View>
+        <Modal
+          visible={modalVisible}
+          transparent={true}
+          animationType="slide"
+          onRequestClose={() => setModalVisible(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContainer}>
+              <Text style={styles.modalTitle}>Confirm Redemption</Text>
+              {selectedItem && (
+                <>
+                  <Text style={styles.modalText}>
+                    Redeem <Text style={{ fontWeight: 'bold' }}>{selectedItem.itemName}</Text> for{' '}
+                    <Text style={{ fontWeight: 'bold' }}>{selectedItem.points} points</Text>?
+                  </Text>
+                  <Text style={styles.modalCode}>Code: {selectedItem?.code}</Text>
+                  <Button
+                    title="Mark as Claimed"
+                    onPress={() => handleMarkAsClaimed(selectedItem.id)}
+                  />
+                  <Button title="Cancel" color="gray" onPress={() => setModalVisible(false)} />
+                </>
+              )}
+            </View>
+          </View>
+        </Modal>
+  
         {tabLoading ? (
           <Text style={styles.loadingText}>Loading History...</Text>
-        ) : redeemHistory.length === 0 ? (
-          <Text style={styles.emptyText}>No redeem history found.</Text>
+        ) : filteredHistory.length === 0 ? (
+          <Text style={styles.emptyText}>No {activeTab} items found.</Text>
         ) : (
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeaderRow}>
-              <Ionicons name="history" size={24} color="#2563EB" style={styles.sectionIcon} />
-              <Text style={styles.sectionHeader}>Redeem History</Text>
+              <Ionicons
+                name="time-outline"
+                size={24}
+                color="#2563EB"
+                style={styles.sectionIcon}
+              />
+              <Text style={styles.sectionHeader}>
+                {activeTab === 'claimed' ? 'Claimed' : 'Unclaimed'} History
+              </Text>
             </View>
-            {redeemHistory.map((item, index) => (
-              <View key={index} style={styles.historyCard}>
+            {filteredHistory.map((item, index) => (
+              <TouchableOpacity
+                key={index}
+                style={styles.historyCard}
+                onPress={() => {
+                  if (
+                    item.status === 'unclaimed' ||
+                    item.status === null ||
+                    item.status === '' ||
+                    item.status === undefined
+                  ) {
+                    setSelectedItem(item);
+                    setModalVisible(true);
+                  }
+                }}
+              >
                 <Text style={styles.historyText}>
                   {item.itemName} - {item.points} points
                 </Text>
                 <Text style={styles.historyDate}>
-                  {item.email} • {item.date ? new Date(item.date).toLocaleString() : "No date"}
+                  {item.email} •{' '}
+                  {item.status === 'claimed' 
+                    ? (item.claimedDate ? new Date(item.claimedDate).toLocaleString() : 'No claim date')
+                    : (item.date ? new Date(item.date).toLocaleString() : 'No date')}
                 </Text>
-              </View>
+                {(item.status === 'unclaimed' ||
+                  item.status === null ||
+                  item.status === '' ||
+                  item.status === undefined) && (
+                  <Text style={styles.unclaimedCodeText}>Code: {item.code}</Text>
+                )}
+              </TouchableOpacity>
             ))}
           </View>
         )}
@@ -705,7 +1247,6 @@ export default function AdminPanel() {
     );
   };
 
- 
   const Notifications = () => {
     const [notifications, setNotifications] = useState([]);
     const [tabLoading, setTabLoading] = useState(true);
@@ -814,18 +1355,44 @@ export default function AdminPanel() {
           onClose={() => setSuccessModal(null)}
         />
       )}
+      <ConfirmLogoutModal
+        visible={logoutModalVisible}
+        onCancel={() => setLogoutModalVisible(false)}
+        onConfirm={handleLogout}
+      />
       {/* Header */}
       <View style={styles.header}>
         <Pressable onPress={() => setSidebarVisible(true)} style={styles.menuButton}>
           <Ionicons name="menu" size={32} color="#fff" />
         </Pressable>
         <Text style={styles.headerTitle}>SmartBot RVM</Text>
-        <Pressable
-          style={({ pressed }) => [styles.enableButton, pressed && styles.buttonPressed]}
-          onPress={enableSystem}
+        <View style={styles.container}>
+      <Text style={styles.label}>
+       
+        <Text
+          style={[
+            styles.statusText,
+            { color: systemDisabled ? 'red' : '#4CAF50' },
+          ]}
         >
-          <Text style={styles.enableButtonText}>Enable System</Text>
-        </Pressable>
+          {systemDisabled ? 'DISABLED' : 'ENABLED'}
+        </Text>
+      </Text>
+
+      <Pressable
+        onPress={toggleSystem}
+        style={[
+          styles.button,
+          {
+            backgroundColor: systemDisabled ? 'green' : 'red',
+          },
+        ]}
+      >
+        <Text style={styles.buttonText}>
+          {systemDisabled ? 'Enable System' : 'Disable System'}
+        </Text>
+      </Pressable>
+    </View>
       </View>
 
       {/* Sidebar with overlay */}
@@ -1119,30 +1686,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: 8,
   },
-  removeButton: {
-    backgroundColor: "#EF4444",
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    marginRight: 8,
-  },
-  updateButton: {
-    backgroundColor: "#2563EB",
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    marginLeft: 8,
-  },
-  quantityInput: {
-    borderWidth: 1,
-    borderColor: "#D1D5DB",
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    fontSize: 16,
-    width: 80,
-    backgroundColor: "#fff",
-  },
+
   addButton: {
     backgroundColor: "#2563EB",
     borderRadius: 12,
@@ -1153,7 +1697,7 @@ const styles = StyleSheet.create({
   buttonText: {
     color: "#fff",
     fontWeight: "600",
-    fontSize: 16,
+    fontSize: 12,
     textAlign: "center",
   },
   inputCard: {
@@ -1296,6 +1840,19 @@ const styles = StyleSheet.create({
     minWidth: 280,
     maxWidth: 340,
   },
+  redeemedItemsModal: {
+    backgroundColor: "#fff",
+    borderRadius: 20,
+    padding: 28,
+    alignItems: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
+    elevation: 8,
+    minWidth: 280,
+    maxWidth: 340,
+  },
   confirmTitle: {
     fontSize: 22,
     fontWeight: "700",
@@ -1321,4 +1878,147 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     letterSpacing: 0.2,
   },
+  tabSwitchContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    marginVertical: 10,
+  },
+  tabButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 20,
+    marginHorizontal: 5,
+    borderRadius: 20,
+    backgroundColor: '#E5E7EB',
+  },
+  activeTabButton: {
+    backgroundColor: '#2563EB',
+  },
+  tabButtonText: {
+    fontSize: 14,
+    color: '#1F2937',
+  },
+  activeTabButtonText: {
+    color: '#FFFFFF',
+    fontWeight: 'bold',
+  },
+  unclaimedCodeText: {
+    marginTop: 5,
+    color: '#FB923C', // Tailwind's orange-400
+    fontWeight: '600',
+  },
+  
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  
+  modalContainer: {
+    backgroundColor: 'white',
+    padding: 20,
+    borderRadius: 10,
+    width: '80%',
+  },
+  
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 10,
+  },
+  
+  modalText: {
+    fontSize: 16,
+    marginBottom: 15,
+  },
+  
+  modalCode: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#2563EB',
+    marginBottom: 20,
+  },
+  uploadButton: {
+    backgroundColor: '#2563EB',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 10,
+  },
+
+  previewImage: {
+    width: 100,
+    height: 100,
+    borderRadius: 8,
+    marginTop: 10,
+  },
+  actionColumn: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    marginTop: 8,
+  },
+
+  removeButton: {
+    backgroundColor: '#E53935', // or your color
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    alignItems: 'center',
+  },
+
+  quantityInput: {
+    width: 80,
+    height: 40,
+    borderColor: '#ccc',
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    fontSize: 14,
+    marginTop: 8,
+  },
+
+  updateButton: {
+    backgroundColor: '#2196F3', // or your color
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+
+  container: {
+    padding: 20,
+  },
+  label: {
+    fontSize: 16,
+    marginBottom: 12,
+  },
+  statusText: {
+    fontWeight: 'bold',
+
+  },
+  button: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+  },
+
+  chartTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginTop: 24,
+    marginBottom: 8,
+    color: '#1A1A1A',
+  },
+  chartStyle: {
+    marginVertical: 8,
+    borderRadius: 16,
+    alignSelf: 'center',
+  },
+
+  
 });

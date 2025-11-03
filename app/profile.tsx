@@ -5,7 +5,6 @@ import {
   TextInput,
   StyleSheet,
   Pressable,
-  SafeAreaView,
   StatusBar as RNStatusBar,
   StatusBar,
   Dimensions,
@@ -22,6 +21,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import Ionicons from "react-native-vector-icons/Ionicons";
 
@@ -58,10 +58,10 @@ const COLORS = {
 };
 
 const passwordRequirements = [
-  { label: "At least 8 characters", test: (pw) => pw.length >= 8 },
-  { label: "One uppercase letter", test: (pw) => /[A-Z]/.test(pw) },
-  { label: "One lowercase letter", test: (pw) => /[a-z]/.test(pw) },
-  { label: "One number", test: (pw) => /\d/.test(pw) },
+  { label: "At least 8 characters", test: (pw: string) => pw.length >= 8 },
+  { label: "One uppercase letter", test: (pw: string) => /[A-Z]/.test(pw) },
+  { label: "One lowercase letter", test: (pw: string) => /[a-z]/.test(pw) },
+  { label: "One number", test: (pw: string) => /\d/.test(pw) },
 ];
 
 export default function Profile() {
@@ -79,6 +79,7 @@ export default function Profile() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [showErrorAlert, setShowErrorAlert] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -105,7 +106,7 @@ export default function Profile() {
     icon: isDarkMode ? COLORS.darkText.primary : COLORS.text.primary,
   };
 
-  const showAnimatedError = (message) => {
+  const showAnimatedError = (message: string) => {
     setErrorMessage(message);
     setShowErrorAlert(true);
     errorAnim.setValue(0);
@@ -127,7 +128,7 @@ export default function Profile() {
     });
   };
 
-  const showSuccess = (message) => {
+  const showSuccess = (message: string) => {
     setSuccessMessage(message);
     setShowSuccessModal(true);
     setTimeout(() => setShowSuccessModal(false), 1200);
@@ -158,7 +159,7 @@ export default function Profile() {
       }
 
       if (currentPassword && newPassword) {
-        const credential = EmailAuthProvider.credential(user.email, currentPassword);
+        const credential = EmailAuthProvider.credential(user.email || '', currentPassword);
         await reauthenticateWithCredential(user, credential);
         updates.push(updatePassword(user, newPassword));
         passwordChanged = true;
@@ -176,7 +177,7 @@ export default function Profile() {
       } else {
         showAnimatedError('No changes were made to your profile.');
       }
-    } catch (error) {
+    } catch (error: any) {
       let errorMessage = 'Failed to update profile.';
       if (error.code === 'auth/wrong-password') {
         errorMessage = 'Current password is incorrect.';
@@ -203,7 +204,7 @@ export default function Profile() {
       setShowConfirmModal(false);
       showSuccess('Your account has been deleted successfully.');
       setTimeout(() => router.replace('/'), 1400);
-    } catch (error) {
+    } catch (error: any) {
       let errorMessage = 'Failed to delete account.';
       if (error.code === 'auth/requires-recent-login') {
         errorMessage += ' Please log out and log back in to perform this action.';
@@ -251,46 +252,31 @@ export default function Profile() {
       color: currentColors.textPrimary,
       marginLeft: 5,
     },
-    input: {
-      height: 50,
-      backgroundColor: currentColors.inputBackground,
-      borderColor: currentColors.inputBorder,
-      borderWidth: 1,
-      borderRadius: 12,
-      paddingHorizontal: 15,
-      marginBottom: 20,
-      fontSize: 16,
-      color: currentColors.textPrimary,
-      width: '100%',
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 1 },
-      shadowOpacity: isDarkMode ? 0.1 : 0.05,
-      shadowRadius: 2,
-      elevation: 1,
-    },
-    passwordInputWrapper: {
+    inputContainer: {
       flexDirection: 'row',
       alignItems: 'center',
       width: '100%',
-      backgroundColor: currentColors.inputBackground,
       borderColor: currentColors.inputBorder,
+      borderRadius: 25,
       borderWidth: 1,
-      borderRadius: 12,
-      marginBottom: 20,
-      paddingRight: 10,
-      shadowColor: '#000',
+      marginBottom: 16,
+      backgroundColor: currentColors.inputBackground,
+      paddingHorizontal: 10,
+      shadowColor: COLORS.primary,
       shadowOffset: { width: 0, height: 1 },
-      shadowOpacity: isDarkMode ? 0.1 : 0.05,
+      shadowOpacity: isDarkMode ? 0.1 : 0.06,
       shadowRadius: 2,
-      elevation: 1,
+      elevation: 2,
     },
-    passwordInput: {
+    input: {
       flex: 1,
-      height: 50,
+      paddingVertical: 13,
       fontSize: 16,
       color: currentColors.textPrimary,
-      paddingHorizontal: 15,
       backgroundColor: 'transparent',
+    },
+    inputIcon: {
+      marginRight: 8,
     },
     eyeIcon: {
       padding: 8,
@@ -298,16 +284,16 @@ export default function Profile() {
     button: {
       backgroundColor: COLORS.primary,
       paddingVertical: 15,
-      borderRadius: 12,
+      borderRadius: 25,
       alignItems: 'center',
       marginTop: 10,
       marginBottom: 30,
       width: '100%',
-      elevation: 3,
       shadowColor: COLORS.primary,
       shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.3,
-      shadowRadius: 4,
+      shadowOpacity: 0.15,
+      shadowRadius: 5,
+      elevation: 3,
     },
     accountSettingsContainer: {
       backgroundColor: currentColors.sectionBackground,
@@ -404,15 +390,6 @@ export default function Profile() {
       letterSpacing: 1,
       textTransform: 'uppercase',
     },
-    patternCircle: {
-      width: width,
-      height: width,
-      borderRadius: width / 2,
-      backgroundColor: COLORS.text.light,
-      position: 'absolute',
-      top: -width / 2,
-      opacity: 0.15,
-    },
     headerDivider: {
       width: 40,
       height: 3,
@@ -421,14 +398,30 @@ export default function Profile() {
       marginVertical: 10,
       opacity: 0.8,
     },
-    passwordRequirements: {
-      marginTop: -15,
-      marginBottom: 15,
-      marginLeft: 10,
+    requirementsBox: {
+      width: '100%',
+      backgroundColor: isDarkMode ? '#2A2A2A' : '#f5faff',
+      borderRadius: 8,
+      padding: 10,
+      marginBottom: 14,
+      borderWidth: 1,
+      borderColor: isDarkMode ? '#3A3A3A' : '#e3e8ee',
     },
-    passwordRequirementText: {
+    requirementItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 2,
+    },
+    requirementText: {
       fontSize: 14,
-      marginBottom: 3,
+      color: isDarkMode ? '#B0B0B0' : '#888',
+    },
+    validationText: {
+      color: COLORS.error,
+      fontSize: 14,
+      width: '100%',
+      marginBottom: 8,
+      marginTop: -10,
     },
   });
 
@@ -480,21 +473,15 @@ export default function Profile() {
       >
         <View style={modalStyles.modalOverlay}>
           <View style={modalStyles.confirmModal}>
-            <Ionicons
-              name={confirmType === 'delete' ? 'trash' : 'log-out'}
-              size={48}
-              color={confirmType === 'delete' ? COLORS.error : "#0E7AFE"}
-              style={{ marginBottom: 16 }}
-            />
             <Text style={modalStyles.confirmTitle}>
-              {confirmType === 'delete' ? 'Delete Account' : 'Confirm Logout'}
+              {confirmType === 'delete' ? 'Delete Account' : 'Logout'}
             </Text>
             <Text style={modalStyles.confirmMessage}>
               {confirmType === 'delete'
                 ? 'Are you sure you want to delete your account? This action cannot be undone.'
                 : 'Are you sure you want to logout?'}
             </Text>
-            <View style={{ flexDirection: "row", marginTop: 28 }}>
+            <View style={modalStyles.confirmButtons}>
               <TouchableOpacity
                 style={[modalStyles.confirmButton, { backgroundColor: "#e3e8ee", marginRight: 10 }]}
                 onPress={() => setShowConfirmModal(false)}
@@ -530,10 +517,6 @@ export default function Profile() {
             style={dynamicStyles.headerGradient}
           >
             <View style={dynamicStyles.headerContent}>
-              <View style={styles.headerPattern}>
-                <View style={[dynamicStyles.patternCircle, { left: -width / 4 }]} />
-                <View style={[dynamicStyles.patternCircle, { right: -width / 4 }]} />
-              </View>
               <View style={styles.welcomeContainer}>
                 <Pressable style={styles.backButton} onPress={() => router.back()}>
                   <FontAwesome5
@@ -554,28 +537,35 @@ export default function Profile() {
         <ScrollView contentContainerStyle={dynamicStyles.contentContainer}>
           <View style={dynamicStyles.formContainer}>
             <Text style={dynamicStyles.label}>Name</Text>
-            <TextInput
-              style={dynamicStyles.input}
-              value={name}
-              onChangeText={setName}
-              placeholder="Enter your display name"
-              placeholderTextColor={currentColors.placeholderText}
-              autoCapitalize="words"
-              textContentType="name"
-            />
-            <Text style={dynamicStyles.label}>Email Address</Text>
-            <TextInput
-              style={[dynamicStyles.input, { opacity: 0.7 }]}
-              value={email}
-              editable={false}
-              placeholderTextColor={currentColors.placeholderText}
-              keyboardType="email-address"
-              textContentType="emailAddress"
-            />
-            <Text style={dynamicStyles.label}>Current Password</Text>
-            <View style={dynamicStyles.passwordInputWrapper}>
+            <View style={dynamicStyles.inputContainer}>
+              <Ionicons name="person-outline" size={22} color="#0E7AFE" style={dynamicStyles.inputIcon} />
               <TextInput
-                style={dynamicStyles.passwordInput}
+                style={dynamicStyles.input}
+                value={name}
+                onChangeText={setName}
+                placeholder="Enter your display name"
+                placeholderTextColor={currentColors.placeholderText}
+                autoCapitalize="words"
+                textContentType="name"
+              />
+            </View>
+            <Text style={dynamicStyles.label}>Email Address</Text>
+            <View style={[dynamicStyles.inputContainer, { opacity: 0.7 }]}>
+              <Ionicons name="mail-outline" size={22} color="#0E7AFE" style={dynamicStyles.inputIcon} />
+              <TextInput
+                style={dynamicStyles.input}
+                value={email}
+                editable={false}
+                placeholderTextColor={currentColors.placeholderText}
+                keyboardType="email-address"
+                textContentType="emailAddress"
+              />
+            </View>
+            <Text style={dynamicStyles.label}>Current Password</Text>
+            <View style={dynamicStyles.inputContainer}>
+              <Ionicons name="lock-closed-outline" size={22} color="#0E7AFE" style={dynamicStyles.inputIcon} />
+              <TextInput
+                style={dynamicStyles.input}
                 secureTextEntry={!showCurrentPassword}
                 value={currentPassword}
                 onChangeText={setCurrentPassword}
@@ -588,16 +578,17 @@ export default function Profile() {
                 style={dynamicStyles.eyeIcon}
               >
                 <Ionicons
-                  name={showCurrentPassword ? "eye-off" : "eye"}
+                  name={showCurrentPassword ? "eye-off-outline" : "eye-outline"}
                   size={22}
                   color="#0E7AFE"
                 />
               </TouchableOpacity>
             </View>
             <Text style={dynamicStyles.label}>New Password</Text>
-            <View style={dynamicStyles.passwordInputWrapper}>
+            <View style={dynamicStyles.inputContainer}>
+              <Ionicons name="lock-closed-outline" size={22} color="#0E7AFE" style={dynamicStyles.inputIcon} />
               <TextInput
-                style={dynamicStyles.passwordInput}
+                style={dynamicStyles.input}
                 secureTextEntry={!showNewPassword}
                 value={newPassword}
                 onChangeText={setNewPassword}
@@ -610,17 +601,18 @@ export default function Profile() {
                 style={dynamicStyles.eyeIcon}
               >
                 <Ionicons
-                  name={showNewPassword ? "eye-off" : "eye"}
+                  name={showNewPassword ? "eye-off-outline" : "eye-outline"}
                   size={22}
                   color="#0E7AFE"
                 />
               </TouchableOpacity>
             </View>
             <Text style={dynamicStyles.label}>Confirm New Password</Text>
-            <View style={dynamicStyles.passwordInputWrapper}>
+            <View style={dynamicStyles.inputContainer}>
+              <Ionicons name="lock-closed-outline" size={22} color="#0E7AFE" style={dynamicStyles.inputIcon} />
               <TextInput
-                style={dynamicStyles.passwordInput}
-                secureTextEntry={!showNewPassword}
+                style={dynamicStyles.input}
+                secureTextEntry={!showConfirmPassword}
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
                 placeholder="Confirm new password"
@@ -628,27 +620,30 @@ export default function Profile() {
                 textContentType="newPassword"
               />
               <TouchableOpacity
-                onPress={() => setShowNewPassword(v => !v)}
+                onPress={() => setShowConfirmPassword(v => !v)}
                 style={dynamicStyles.eyeIcon}
               >
                 <Ionicons
-                  name={showNewPassword ? "eye-off" : "eye"}
+                  name={showConfirmPassword ? "eye-off-outline" : "eye-outline"}
                   size={22}
                   color="#0E7AFE"
                 />
               </TouchableOpacity>
             </View>
-            <View style={dynamicStyles.passwordRequirements}>
+            {confirmPassword.length > 0 && newPassword !== confirmPassword && (
+              <Text style={dynamicStyles.validationText}>Passwords do not match.</Text>
+            )}
+            <View style={dynamicStyles.requirementsBox}>
               {passwordRequirements.map((req, index) => (
-                <Text
-                  key={index}
-                  style={[
-                    dynamicStyles.passwordRequirementText,
-                    { color: req.test(newPassword) ? 'green' : 'red' },
-                  ]}
-                >
-                  {req.label}
-                </Text>
+                <View key={index} style={dynamicStyles.requirementItem}>
+                  <Ionicons
+                    name={req.test(newPassword) ? "checkmark-circle" : "ellipse-outline"}
+                    size={16}
+                    color={req.test(newPassword) ? "#0E7AFE" : "#ccc"}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={dynamicStyles.requirementText}>{req.label}</Text>
+                </View>
               ))}
             </View>
 
@@ -810,6 +805,10 @@ const modalStyles = StyleSheet.create({
     textAlign: "center",
     marginBottom: 0,
   },
+  confirmButtons: {
+    flexDirection: "row",
+    marginTop: 28,
+  },
   confirmButton: {
     borderRadius: 25,
     paddingVertical: 12,
@@ -832,14 +831,6 @@ const styles = StyleSheet.create({
     marginHorizontal: 0,
     marginBottom: 10,
     overflow: 'hidden',
-  },
-  headerPattern: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    opacity: 0.5,
   },
   welcomeContainer: {
     alignItems: 'center',
